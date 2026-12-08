@@ -326,6 +326,7 @@ async function dispatchMessage(msg: RuntimeRequest): Promise<unknown> {
         language: msg.language,
         globalRadiusEnabled: msg.globalRadiusEnabled,
         globalRadiusPx: msg.globalRadiusPx,
+        extensionSlogan: msg.extensionSlogan,
       })
     }
 
@@ -336,6 +337,7 @@ async function dispatchMessage(msg: RuntimeRequest): Promise<unknown> {
         await syncPanelSettingsToPreferences(msg.theme, msg.language, {
           globalRadiusEnabled: msg.globalRadiusEnabled,
           globalRadiusPx: msg.globalRadiusPx,
+          extensionSlogan: msg.extensionSlogan,
         })
       }
       return { ok: true }
@@ -348,6 +350,7 @@ async function dispatchMessage(msg: RuntimeRequest): Promise<unknown> {
 
     case 'DISCONNECT_SESSION': {
       await clearSession()
+      await updatePreferences({ extensionSlogan: '' })
       return { ok: true }
     }
 
@@ -385,6 +388,7 @@ async function dispatchMessage(msg: RuntimeRequest): Promise<unknown> {
         language: msg.language,
         globalRadiusEnabled: msg.globalRadiusEnabled,
         globalRadiusPx: msg.globalRadiusPx,
+        extensionSlogan: msg.extensionSlogan,
       })
       if (!paired.connected || !paired.session) {
         throw new PanelApiError('auth', paired.reason || 'Failed to verify panel session')
@@ -485,8 +489,8 @@ async function dispatchMessage(msg: RuntimeRequest): Promise<unknown> {
       if (!session)
         return { ok: false }
       try {
-        const [, radius, refreshedSession] = await Promise.all([
-          syncPanelSettingsFromOpenTab(session.origin),
+        await syncPanelSettingsFromOpenTab(session.origin, session.token)
+        const [radius, refreshedSession] = await Promise.all([
           syncPanelRadiusFromServer(session),
           syncPanelUserProfileFromServer(session),
         ])

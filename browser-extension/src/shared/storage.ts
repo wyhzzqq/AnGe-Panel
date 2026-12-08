@@ -17,6 +17,7 @@ export const DEFAULT_PREFERENCES: ExtensionPreferences = {
   lang: 'system',
   globalRadiusEnabled: true,
   globalRadiusPx: 16,
+  extensionSlogan: '',
   lastTargetType: 'website',
   lastWebsiteGroupId: null,
   lastWebpageGroupId: null,

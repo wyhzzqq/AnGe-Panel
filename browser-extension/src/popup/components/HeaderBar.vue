@@ -8,6 +8,7 @@ const props = defineProps<{
   session: PanelSession | null
   effectiveDark: boolean
   lang: ResolvedLang
+  customSlogan?: string
   updateInfo?: ExtensionUpdateInfo | null
 }>()
 
@@ -23,6 +24,15 @@ const headerRef = ref<HTMLElement | null>(null)
 
 const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
   translate(props.lang, key, params)
+
+const displaySlogan = computed(() => {
+  if (props.session) {
+    const custom = (props.customSlogan || '').trim()
+    if (custom)
+      return custom
+  }
+  return t('brandSlogan')
+})
 
 const isAdminRole = computed(() => props.session?.role === 1)
 const roleLabel = computed(() => {
@@ -109,7 +119,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
         </span>
         <span class="brand-text">
           <span class="brand-title">{{ t('brand') }}</span>
-          <span class="brand-slogan">{{ t('brandSlogan') }}</span>
+          <span class="brand-slogan" :title="displaySlogan">{{ displaySlogan }}</span>
         </span>
       </button>
 

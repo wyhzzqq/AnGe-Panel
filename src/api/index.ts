@@ -20,6 +20,8 @@ export interface LoginConfigResponse {
   publicVisitEnabled?: boolean
   multiAccountSwitch?: boolean
   loginAppearance?: LoginAppearance
+  panelSlogan?: string
+  extensionSlogan?: string
 }
 
 export function getLoginConfig<T = LoginConfigResponse>() {

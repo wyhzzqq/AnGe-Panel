@@ -462,3 +462,39 @@ func (a UsersApi) SetMultiAccountSwitch(c *gin.Context) {
 		"totalUserCount": totalUserCount,
 	})
 }
+
+func (a UsersApi) GetSlogan(c *gin.Context) {
+	apiReturn.SuccessData(c, systemSetting.GetSloganConfig(global.SystemSetting))
+}
+
+func (a UsersApi) SetSlogan(c *gin.Context) {
+	type Req struct {
+		PanelSlogan     *string `json:"panelSlogan"`
+		ExtensionSlogan *string `json:"extensionSlogan"`
+	}
+
+	req := Req{}
+	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
+		apiReturn.ErrorParamFomat(c, err.Error())
+		return
+	}
+	if req.PanelSlogan == nil && req.ExtensionSlogan == nil {
+		apiReturn.ErrorParamFomat(c, "panelSlogan or extensionSlogan is required")
+		return
+	}
+
+	next := systemSetting.GetSloganConfig(global.SystemSetting)
+	if req.PanelSlogan != nil {
+		next.PanelSlogan = *req.PanelSlogan
+	}
+	if req.ExtensionSlogan != nil {
+		next.ExtensionSlogan = *req.ExtensionSlogan
+	}
+
+	saved, err := systemSetting.SetSloganConfig(global.SystemSetting, next)
+	if err != nil {
+		apiReturn.Error(c, "set fail")
+		return
+	}
+	apiReturn.SuccessData(c, saved)
+}

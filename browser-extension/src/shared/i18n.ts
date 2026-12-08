@@ -3,7 +3,7 @@ import type { LangSetting, ResolvedLang } from './types'
 const MESSAGES = {
   'zh-CN': {
     brand: 'AnGe-Panel',
-    brandSlogan: '颜值+体验，双天花板',
+    brandSlogan: '颜值+体验，双天花板书签',
     themeLabel: '主题',
     themeSystem: '跟随系统',
     themeLight: '浅色模式',
@@ -149,7 +149,7 @@ const MESSAGES = {
   },
   'zh-TW': {
     brand: 'AnGe-Panel',
-    brandSlogan: '顏值+體驗，雙天花板',
+    brandSlogan: '顏值+體驗，雙天花板書籤',
     themeLabel: '主題',
     themeSystem: '跟隨系統',
     themeLight: '淺色模式',

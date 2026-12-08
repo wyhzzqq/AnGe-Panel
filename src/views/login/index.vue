@@ -16,6 +16,7 @@ import {
 } from '@/utils/choiceIcons'
 import type { Language, Theme } from '@/store/modules/app/helper'
 import { resolveBackgroundImageSrc } from '@/store/modules/panel/helper'
+import { PANEL_SLOGAN_MAX_LENGTH, sanitizeSloganText } from '@/utils/slogan'
 
 const authStore = useAuthStore()
 const appStore = useAppStore()
@@ -27,21 +28,21 @@ const loading = ref(false)
 const publicVisitEnabled = computed(() => authStore.publicVisitEnabled)
 const multiAccountSwitch = computed(() => authStore.multiAccountSwitch)
 
+const effectiveLoginSlogan = computed(() =>
+  sanitizeSloganText(appStore.panelSlogan, PANEL_SLOGAN_MAX_LENGTH) || t('login.subtitle'),
+)
+
 const activeSavedAccount = computed(() => authStore.currentAccount)
 const showCurrentAccountQuickEntry = computed(() =>
   Boolean(multiAccountSwitch.value && activeSavedAccount.value?.token),
 )
-const activeAccountDisplayName = computed(() =>
-  getAccountDisplayName(activeSavedAccount.value?.userInfo),
-)
-const activeAccountIsAdmin = computed(() =>
-  activeSavedAccount.value?.userInfo?.role === 1,
-)
-const activeAccountRoleText = computed(() => {
-  const role = activeSavedAccount.value?.userInfo?.role
-  if (typeof role !== 'number')
-    return ''
-  return role === 1 ? t('common.role.admin') : t('common.role.regularUser')
+const activeAccountDisplayName = computed(() => {
+  const info = activeSavedAccount.value?.userInfo
+  const username = (info?.username || '').trim()
+  const nickname = (info?.name || '').trim()
+  if (username && nickname && username !== nickname)
+    return `${username} / ${nickname}`
+  return username || nickname || getAccountDisplayName(info)
 })
 
 const form = ref<Login.LoginReqest>({
@@ -350,6 +351,10 @@ onMounted(() => {
       authStore.setMultiAccountSwitch(Boolean(res.data.multiAccountSwitch))
       if (res.data.loginAppearance)
         panelState.applyLoginAppearance(res.data.loginAppearance)
+      appStore.setSlogans({
+        panelSlogan: typeof res.data.panelSlogan === 'string' ? res.data.panelSlogan : undefined,
+        extensionSlogan: typeof res.data.extensionSlogan === 'string' ? res.data.extensionSlogan : undefined,
+      })
     }
   }).catch(() => {
     // 保持默认或本地外观配置
@@ -464,7 +469,7 @@ onMounted(() => {
           {{ $t('common.appName') }}
         </h1>
         <p class="sp-login-subtitle">
-          {{ $t('login.subtitle') }}
+          {{ effectiveLoginSlogan }}
         </p>
       </div>
 
@@ -479,13 +484,6 @@ onMounted(() => {
             <span class="sp-login-account-copy">
               <span v-if="$t('login.continueAsPrefix')">{{ $t('login.continueAsPrefix') }}</span>
               <span class="sp-login-account-name" :title="activeAccountDisplayName">{{ activeAccountDisplayName }}</span>
-              <span
-                v-if="activeAccountRoleText"
-                class="sp-login-account-role"
-                :class="{ 'is-admin': activeAccountIsAdmin }"
-              >
-                {{ activeAccountRoleText }}
-              </span>
               <span v-if="$t('login.continueAsSuffix')">{{ $t('login.continueAsSuffix') }}</span>
             </span>
             <svg
@@ -988,7 +986,7 @@ onMounted(() => {
 }
 
 .sp-login-account-name {
-  max-width: 132px;
+  max-width: 188px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

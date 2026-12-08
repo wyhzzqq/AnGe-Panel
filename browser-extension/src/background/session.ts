@@ -8,8 +8,10 @@ import {
   updatePreferences,
 } from '@/shared/storage'
 import { resolveLang } from '@/shared/i18n'
+import { sanitizeExtensionSlogan } from '@/shared/slogan'
 import { isSupportedPageUrl, normalizePanelOriginInput } from '@/shared/url'
 import {
+  fetchPanelGlobalSlogan,
   fetchUserPanelRadius,
   loginPanelInstance,
   PanelApiError,
@@ -42,12 +44,12 @@ function normalizeLangFromPanel(raw?: string): LangSetting | undefined {
 }
 
 /**
- * 始终与当前连接的 AnGe-Panel 站点完全同步主题、语言与全局圆角设定。
+ * 始终与当前连接的 AnGe-Panel 站点完全同步主题、语言、全局圆角与插件 Slogan 设定。
  */
 export async function syncPanelSettingsToPreferences(
   panelTheme?: string,
   panelLanguage?: string,
-  panelRadius?: { globalRadiusEnabled?: boolean; globalRadiusPx?: number },
+  panelRadius?: { globalRadiusEnabled?: boolean; globalRadiusPx?: number; extensionSlogan?: string },
 ): Promise<void> {
   const prefs = await getPreferences()
   const patch: Partial<typeof prefs> = {}
@@ -73,15 +75,22 @@ export async function syncPanelSettingsToPreferences(
     }
   }
 
+  if (typeof panelRadius?.extensionSlogan === 'string') {
+    const cleaned = sanitizeExtensionSlogan(panelRadius.extensionSlogan)
+    if (cleaned !== prefs.extensionSlogan) {
+      patch.extensionSlogan = cleaned
+    }
+  }
+
   if (Object.keys(patch).length > 0) {
     await updatePreferences(patch)
   }
 }
 
 /**
- * 主动探查当前浏览器中匹配已连接 origin 的 AnGe-Panel 标签页，拉取最新主题、语言与圆角设定。
+ * 主动探查当前浏览器中匹配已连接 origin 的 AnGe-Panel 标签页，拉取最新主题、语言、圆角与插件 Slogan 设定。
  */
-export async function syncPanelSettingsFromOpenTab(origin: string): Promise<void> {
+export async function syncPanelSettingsFromOpenTab(origin: string, expectedToken?: string): Promise<void> {
   const normalized = (origin || '').trim().replace(/\/+$/, '')
   if (!normalized)
     return
@@ -101,17 +110,29 @@ export async function syncPanelSettingsFromOpenTab(origin: string): Promise<void
         const resp = (await chrome.tabs.sendMessage(tab.id, { type: 'ANGE_SW_PROBE' })) as
           | {
             found?: boolean
+            token?: string
             theme?: string
             language?: string
             globalRadiusEnabled?: boolean
             globalRadiusPx?: number
+            extensionSlogan?: string
           }
           | undefined
-        if (resp && (resp.theme || resp.language || typeof resp.globalRadiusEnabled === 'boolean' || typeof resp.globalRadiusPx === 'number')) {
-          await syncPanelSettingsToPreferences(resp.theme, resp.language, {
-            globalRadiusEnabled: resp.globalRadiusEnabled,
-            globalRadiusPx: resp.globalRadiusPx,
-          })
+        const sameAccount = !expectedToken || !resp?.token || resp.token.trim() === expectedToken
+        if (resp && (resp.theme || resp.language || typeof resp.globalRadiusEnabled === 'boolean' || typeof resp.globalRadiusPx === 'number' || typeof resp.extensionSlogan === 'string')) {
+          await syncPanelSettingsToPreferences(
+            resp.theme,
+            resp.language,
+            {
+              ...(sameAccount
+                ? {
+                  globalRadiusEnabled: resp.globalRadiusEnabled,
+                  globalRadiusPx: resp.globalRadiusPx,
+                }
+                : {}),
+              extensionSlogan: resp.extensionSlogan,
+            },
+          )
           return
         }
       }
@@ -131,12 +152,20 @@ export async function syncPanelRadiusFromServer(session: PanelSession): Promise<
 } | null> {
   const prefs = await getPreferences()
   const lang = resolveLang(prefs.lang)
-  const radius = await fetchUserPanelRadius(session, lang)
+  const [radius, globalSlogan] = await Promise.all([
+    fetchUserPanelRadius(session, lang),
+    fetchPanelGlobalSlogan(session.origin),
+  ])
+  const patch: Partial<typeof prefs> = {}
   if (radius) {
-    await updatePreferences({
-      globalRadiusEnabled: radius.globalRadiusEnabled,
-      globalRadiusPx: radius.globalRadiusPx,
-    })
+    patch.globalRadiusEnabled = radius.globalRadiusEnabled
+    patch.globalRadiusPx = radius.globalRadiusPx
+  }
+  if (typeof globalSlogan === 'string') {
+    patch.extensionSlogan = globalSlogan
+  }
+  if (Object.keys(patch).length > 0) {
+    await updatePreferences(patch)
   }
   return radius
 }
@@ -174,6 +203,7 @@ export async function handlePairCandidate(candidate: {
   language?: string
   globalRadiusEnabled?: boolean
   globalRadiusPx?: number
+  extensionSlogan?: string
 }): Promise<PairResult> {
   const origin = (candidate.origin || '').trim().replace(/\/+$/, '')
   const token = (candidate.token || '').trim()
@@ -196,12 +226,13 @@ export async function handlePairCandidate(candidate: {
     await syncPanelSettingsToPreferences(candidate.theme, candidate.language, {
       globalRadiusEnabled: candidate.globalRadiusEnabled,
       globalRadiusPx: candidate.globalRadiusPx,
+      extensionSlogan: candidate.extensionSlogan,
     })
     return { connected: true, isNewConnection: false, switched: false, session: activeSession }
   }
 
   try {
-    const [, user] = await Promise.all([
+    const [panelInfo, user] = await Promise.all([
       verifyPanelInstance(origin),
       verifyUserSession(origin, token),
     ])
@@ -221,6 +252,7 @@ export async function handlePairCandidate(candidate: {
     await syncPanelSettingsToPreferences(candidate.theme, candidate.language, {
       globalRadiusEnabled: candidate.globalRadiusEnabled,
       globalRadiusPx: candidate.globalRadiusPx,
+      extensionSlogan: panelInfo.extensionSlogan,
     })
     void syncPanelRadiusFromServer(nextSession).catch(() => {})
 
@@ -242,6 +274,7 @@ export async function handleSessionLogout(origin: string): Promise<void> {
   const existing = await getSession()
   if (existing && existing.origin === cleanOrigin) {
     await clearSession()
+    await updatePreferences({ extensionSlogan: '' })
   }
 }
 
@@ -255,6 +288,7 @@ interface TabProbeResponse {
   language?: string
   globalRadiusEnabled?: boolean
   globalRadiusPx?: number
+  extensionSlogan?: string
 }
 
 function isLikelyPanelTabForInject(tab: chrome.tabs.Tab, knownOrigins: ReadonlySet<string>): boolean {
@@ -402,6 +436,7 @@ export async function probeOpenTabsForPanel(): Promise<PanelSession | null> {
           language: resp.language,
           globalRadiusEnabled: resp.globalRadiusEnabled,
           globalRadiusPx: resp.globalRadiusPx,
+          extensionSlogan: resp.extensionSlogan,
         })
         if (paired.connected && paired.session) {
           try {
@@ -456,6 +491,7 @@ export async function listOpenPanelTabs(): Promise<DetectedPanelTab[]> {
           language?: string
           globalRadiusEnabled?: boolean
           globalRadiusPx?: number
+          extensionSlogan?: string
         }
         | undefined
       if (resp?.found && resp.origin && resp.token) {
@@ -474,6 +510,7 @@ export async function listOpenPanelTabs(): Promise<DetectedPanelTab[]> {
           language: resp.language,
           globalRadiusEnabled: resp.globalRadiusEnabled,
           globalRadiusPx: resp.globalRadiusPx,
+          extensionSlogan: resp.extensionSlogan,
         })
       }
     }
@@ -501,7 +538,7 @@ export async function connectManualPanel(params: {
     throw new PanelApiError('business', 'Invalid panel URL')
   }
 
-  await verifyPanelInstance(cleanOrigin)
+  const panelInfo = await verifyPanelInstance(cleanOrigin)
   const login = await loginPanelInstance(
     cleanOrigin,
     {
@@ -523,6 +560,7 @@ export async function connectManualPanel(params: {
   }
 
   await setSession(nextSession)
+  await updatePreferences({ extensionSlogan: panelInfo.extensionSlogan })
   await syncPanelRadiusFromServer(nextSession).catch(() => {})
   return nextSession
 }

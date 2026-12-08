@@ -4,7 +4,8 @@ import { NButton, NModal, useMessage } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import type { UpdateCheckResult } from '@/api/system/about'
 import { applyUpdate, checkUpdate, get as getAboutInfo } from '@/api/system/about'
-import { useAuthStore } from '@/store'
+import { useAppStore, useAuthStore } from '@/store'
+import { PANEL_SLOGAN_MAX_LENGTH, sanitizeSloganText } from '@/utils/slogan'
 import srcGithub from '@/assets/about_image/github.png'
 import srcTelegram from '@/assets/about_image/telegram.svg'
 import srcMarket from '@/assets/about_image/market.svg'
@@ -21,9 +22,13 @@ interface ParsedNoteLine {
 
 const { t } = useI18n()
 const ms = useMessage()
+const appStore = useAppStore()
 const authStore = useAuthStore()
+const effectivePanelSlogan = computed(() =>
+  sanitizeSloganText(appStore.panelSlogan, PANEL_SLOGAN_MAX_LENGTH) || t('apps.about.slogan'),
+)
 
-const versionName = ref('2.42')
+const versionName = ref('2.43')
 const runtimeEnv = ref('')
 const osRelease = ref('')
 const archLabel = ref('')
@@ -263,6 +268,10 @@ onMounted(async () => {
       if (res.data.archLabel || res.data.goArch)
         archLabel.value = (res.data.archLabel || res.data.goArch || '').trim()
       canSelfUpdate.value = Boolean(res.data.canSelfUpdate)
+      appStore.setSlogans({
+        panelSlogan: typeof res.data.panelSlogan === 'string' ? res.data.panelSlogan : undefined,
+        extensionSlogan: typeof res.data.extensionSlogan === 'string' ? res.data.extensionSlogan : undefined,
+      })
     }
   }
   catch {
@@ -295,7 +304,7 @@ onUnmounted(() => {
         AnGe-Panel
       </h2>
       <p class="sp-about-slogan">
-        {{ $t('apps.about.slogan') }}
+        {{ effectivePanelSlogan }}
       </p>
       <div class="flex items-center gap-2 mt-1.5">
         <a

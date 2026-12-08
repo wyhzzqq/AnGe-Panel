@@ -9,6 +9,7 @@ import type {
   SyncDedupMode,
 } from '@/shared/types'
 import type { PanelExtensionReleasePayload } from '@/shared/update'
+import { sanitizeExtensionSlogan } from '@/shared/slogan'
 
 export class PanelApiError extends Error {
   readonly kind: 'auth' | 'network' | 'business'
@@ -101,8 +102,17 @@ async function requestJson<T>(
   return json.data as T
 }
 
-export async function verifyPanelInstance(origin: string): Promise<{ appName: string; versionName: string }> {
-  const data = await requestJson<{ appName?: string; versionName?: string; runtimeEnv?: string }>(
+export async function verifyPanelInstance(origin: string): Promise<{
+  appName: string
+  versionName: string
+  extensionSlogan: string
+}> {
+  const data = await requestJson<{
+    appName?: string
+    versionName?: string
+    runtimeEnv?: string
+    extensionSlogan?: string
+  }>(
     origin,
     '/api/about',
     { timeoutMs: 8000 },
@@ -117,6 +127,17 @@ export async function verifyPanelInstance(origin: string): Promise<{ appName: st
   return {
     appName: data.appName || 'AnGe-Panel',
     versionName: data.versionName || '',
+    extensionSlogan: sanitizeExtensionSlogan(data.extensionSlogan),
+  }
+}
+
+export async function fetchPanelGlobalSlogan(origin: string): Promise<string | null> {
+  try {
+    const info = await verifyPanelInstance(origin)
+    return info.extensionSlogan
+  }
+  catch {
+    return null
   }
 }
 

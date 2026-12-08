@@ -206,12 +206,15 @@ func (a *Openness) LoginConfig(c *gin.Context) {
 	if global.SystemSetting != nil {
 		_ = global.SystemSetting.GetValueByInterface(systemSetting.SYSTEM_APPLICATION, &cfg)
 	}
+	slogans := systemSetting.GetSloganConfig(global.SystemSetting)
 	apiReturn.SuccessData(c, gin.H{
 		"loginCaptcha":       cfg.LoginCaptcha,
 		"register":           cfg.Register,
 		"publicVisitEnabled": isPublicVisitEnabled(),
 		"multiAccountSwitch": systemSetting.IsMultiAccountSwitchEffective(global.SystemSetting, global.Db),
 		"loginAppearance":    loadLoginAppearance(),
+		"panelSlogan":        slogans.PanelSlogan,
+		"extensionSlogan":    slogans.ExtensionSlogan,
 	})
 }
 

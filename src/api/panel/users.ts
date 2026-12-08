@@ -51,3 +51,21 @@ export function setMultiAccountSwitch<T = { enabled: boolean; totalUserCount?: n
     data: { enabled },
   })
 }
+
+export interface GlobalSloganConfig {
+  panelSlogan: string
+  extensionSlogan: string
+}
+
+export function getSlogan<T = GlobalSloganConfig>() {
+  return post<T>({
+    url: '/panel/users/getSlogan',
+  })
+}
+
+export function setSlogan<T = GlobalSloganConfig>(data: Partial<GlobalSloganConfig>) {
+  return post<T>({
+    url: '/panel/users/setSlogan',
+    data,
+  })
+}

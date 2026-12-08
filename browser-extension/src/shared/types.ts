@@ -25,6 +25,7 @@ export interface DetectedPanelTab {
   language?: string
   globalRadiusEnabled?: boolean
   globalRadiusPx?: number
+  extensionSlogan?: string
 }
 
 export interface ExtensionUpdateInfo {
@@ -44,6 +45,8 @@ export interface ExtensionPreferences {
   lang: LangSetting
   globalRadiusEnabled: boolean
   globalRadiusPx: number
+  /** 当前连接站点全局自定义的插件顶栏 Slogan（为空字符串时回退默认多语言文案） */
+  extensionSlogan: string
   lastTargetType: GroupType
   lastWebsiteGroupId: number | null
   lastWebpageGroupId: number | null
@@ -178,6 +181,7 @@ export type RuntimeRequest =
     theme?: string
     globalRadiusEnabled?: boolean
     globalRadiusPx?: number
+    extensionSlogan?: string
   }
   | {
     type: 'PANEL_SETTINGS_SYNC'
@@ -186,6 +190,7 @@ export type RuntimeRequest =
     theme?: string
     globalRadiusEnabled?: boolean
     globalRadiusPx?: number
+    extensionSlogan?: string
   }
   | { type: 'SESSION_LOGOUT'; origin: string }
   | { type: 'GET_STATE' }
@@ -201,6 +206,7 @@ export type RuntimeRequest =
     language?: string
     globalRadiusEnabled?: boolean
     globalRadiusPx?: number
+    extensionSlogan?: string
   }
   | {
     type: 'CONNECT_MANUAL_PANEL'

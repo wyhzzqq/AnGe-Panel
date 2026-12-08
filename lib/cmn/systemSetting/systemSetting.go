@@ -3,6 +3,7 @@ package systemSetting
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"sun-panel/lib/cache"
 	"sun-panel/models"
 
@@ -10,13 +11,24 @@ import (
 )
 
 const (
-	SYSTEM_APPLICATION    = "system_application"
-	SYSTEM_EMAIL          = "system_email"
-	DISCLAIMER            = "disclaimer"            // 免责声明 储存类型：字符串
+	SYSTEM_APPLICATION         = "system_application"
+	SYSTEM_EMAIL               = "system_email"
+	DISCLAIMER                 = "disclaimer"                 // 免责声明 储存类型：字符串
 	WEB_ABOUT_DESCRIPTION      = "web_about_description"      // 关于的描述信息
 	PANEL_PUBLIC_USER_ID       = "panel_public_user_id"       // 公开访问模式用户id *uint|null
 	PANEL_MULTI_ACCOUNT_SWITCH = "panel_multi_account_switch" // 多账号切换开关 bool（默认 false）
+	PANEL_SLOGAN_CONFIG        = "panel_slogan_config"        // 全站 Slogan 配置（面板 + 插件，仅管理员可改）
 )
+
+const (
+	PanelSloganMaxRunes     = 80
+	ExtensionSloganMaxRunes = 40
+)
+
+type SloganConfig struct {
+	PanelSlogan     string `json:"panelSlogan"`
+	ExtensionSlogan string `json:"extensionSlogan"`
+}
 
 type SystemSettingCache struct {
 	Cache cache.Cacher[interface{}]
@@ -153,4 +165,63 @@ func IsPublicVisitEnabled(s *SystemSettingCache, db *gorm.DB) bool {
 		return false
 	}
 	return true
+}
+
+// SanitizeSloganText 清洗单条 Slogan 文本：将换行与制表符折叠为空格、去除控制字符与首尾空白，并按 Unicode 字符数截断。
+func SanitizeSloganText(raw string, maxRunes int) string {
+	if raw == "" || maxRunes <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		if r == '\r' || r == '\n' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if cleaned == "" {
+		return ""
+	}
+	runes := []rune(cleaned)
+	if len(runes) > maxRunes {
+		cleaned = strings.TrimSpace(string(runes[:maxRunes]))
+	}
+	return cleaned
+}
+
+func SanitizeSloganConfig(cfg SloganConfig) SloganConfig {
+	return SloganConfig{
+		PanelSlogan:     SanitizeSloganText(cfg.PanelSlogan, PanelSloganMaxRunes),
+		ExtensionSlogan: SanitizeSloganText(cfg.ExtensionSlogan, ExtensionSloganMaxRunes),
+	}
+}
+
+// GetSloganConfig 读取全站 Slogan 配置；空字符串代表使用多语言默认文案。
+func GetSloganConfig(s *SystemSettingCache) SloganConfig {
+	if s == nil {
+		return SloganConfig{}
+	}
+	var cfg SloganConfig
+	if err := s.GetValueByInterface(PANEL_SLOGAN_CONFIG, &cfg); err != nil {
+		return SloganConfig{}
+	}
+	return SanitizeSloganConfig(cfg)
+}
+
+// SetSloganConfig 清洗并持久化全站 Slogan 配置。
+func SetSloganConfig(s *SystemSettingCache, cfg SloganConfig) (SloganConfig, error) {
+	cleaned := SanitizeSloganConfig(cfg)
+	if s == nil {
+		return cleaned, errors.New("system setting cache is nil")
+	}
+	if err := s.Set(PANEL_SLOGAN_CONFIG, cleaned); err != nil {
+		return cleaned, err
+	}
+	return cleaned, nil
 }

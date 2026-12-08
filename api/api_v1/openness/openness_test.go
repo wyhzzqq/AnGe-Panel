@@ -295,3 +295,47 @@ func TestLoginConfigMultiAccountSwitchFlag(t *testing.T) {
 		t.Fatalf("expected multiAccountSwitch=false after disabling")
 	}
 }
+
+func TestLoginConfigGlobalSlogans(t *testing.T) {
+	_ = setupOpennessTestDB(t)
+	global.SystemSetting = &systemSetting.SystemSettingCache{}
+
+	api := Openness{}
+	r := gin.New()
+	r.GET("/loginConfig", api.LoginConfig)
+
+	fetchSlogans := func() (string, string) {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/loginConfig", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d", w.Code)
+		}
+		var resp struct {
+			Code int `json:"code"`
+			Data struct {
+				PanelSlogan     string `json:"panelSlogan"`
+				ExtensionSlogan string `json:"extensionSlogan"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Code != 0 {
+			t.Fatalf("unexpected loginConfig response: %s", w.Body.String())
+		}
+		return resp.Data.PanelSlogan, resp.Data.ExtensionSlogan
+	}
+
+	if ps, es := fetchSlogans(); ps != "" || es != "" {
+		t.Fatalf("expected empty default slogans, got panel=%q ext=%q", ps, es)
+	}
+
+	if _, err := systemSetting.SetSloganConfig(global.SystemSetting, systemSetting.SloganConfig{
+		PanelSlogan:     "  全站定制面板 Slogan\n",
+		ExtensionSlogan: "  全站插件 Slogan\t",
+	}); err != nil {
+		t.Fatalf("SetSloganConfig failed: %v", err)
+	}
+
+	ps, es := fetchSlogans()
+	if ps != "全站定制面板 Slogan" || es != "全站插件 Slogan" {
+		t.Fatalf("unexpected global slogans: panel=%q ext=%q", ps, es)
+	}
+}

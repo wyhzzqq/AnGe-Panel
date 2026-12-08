@@ -55,11 +55,26 @@
     return 'system'
   }
 
+  function sanitizeExtensionSlogan(raw) {
+    if (typeof raw !== 'string' || !raw) {
+      return ''
+    }
+    var cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/[\x00-\x1f\x7f]+/g, '').trim()
+    if (!cleaned) {
+      return ''
+    }
+    var chars = Array.from(cleaned)
+    if (chars.length > 40) {
+      return chars.slice(0, 40).join('').trim()
+    }
+    return cleaned
+  }
+
   function readAppSetting() {
     try {
       var raw = window.localStorage.getItem(APP_SETTING_KEY)
       if (!raw) {
-        return { theme: 'system', language: 'system' }
+        return { theme: 'system', language: 'system', extensionSlogan: '' }
       }
       var parsed = JSON.parse(raw)
       var data = parsed && typeof parsed === 'object' && parsed.data && typeof parsed.data === 'object'
@@ -68,10 +83,11 @@
       return {
         theme: normalizePanelTheme(data && data.theme),
         language: normalizePanelLang(data && data.language),
+        extensionSlogan: sanitizeExtensionSlogan(data && data.extensionSlogan),
       }
     }
     catch (_) {
-      return { theme: 'system', language: 'system' }
+      return { theme: 'system', language: 'system', extensionSlogan: '' }
     }
   }
 
@@ -242,6 +258,7 @@
       app.language,
       typeof radius.globalRadiusEnabled === 'boolean' ? String(radius.globalRadiusEnabled) : '',
       typeof radius.globalRadiusPx === 'number' ? String(radius.globalRadiusPx) : '',
+      typeof app.extensionSlogan === 'string' ? app.extensionSlogan : '',
     ].join('|')
   }
 
@@ -259,6 +276,7 @@
       language: app.language,
       globalRadiusEnabled: radius.globalRadiusEnabled,
       globalRadiusPx: radius.globalRadiusPx,
+      extensionSlogan: app.extensionSlogan,
     })
   }
 
@@ -278,6 +296,7 @@
           theme: app.theme,
           globalRadiusEnabled: radius.globalRadiusEnabled,
           globalRadiusPx: radius.globalRadiusPx,
+          extensionSlogan: app.extensionSlogan,
         })
       }
       return

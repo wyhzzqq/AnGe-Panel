@@ -3,15 +3,17 @@ import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { NButton, NDataTable, NInput, NSwitch, NTag, NTooltip, useDialog, useMessage } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import EditUser from './EditUser/index.vue'
-import { getMultiAccountSwitch, getPublicVisitUser, setMultiAccountSwitch, setPublicVisitUser, deletes as usersDeletes, getList as usersGetList } from '@/api/panel/users'
+import { getMultiAccountSwitch, getPublicVisitUser, getSlogan, setMultiAccountSwitch, setPublicVisitUser, setSlogan, deletes as usersDeletes, getList as usersGetList } from '@/api/panel/users'
 import { AppPagination, SvgIcon } from '@/components/common'
-import { useAuthStore } from '@/store'
+import { useAppStore, useAuthStore } from '@/store'
+import { EXTENSION_SLOGAN_MAX_LENGTH, PANEL_SLOGAN_MAX_LENGTH, sanitizeSloganText } from '@/utils/slogan'
 import { isImeComposing } from '@/utils/cmn'
 import { isApiErrorNotified } from '@/utils/request/apiMessage'
 import { t } from '@/locales'
 import { AdminAuthRole } from '@/enums/admin'
 
 const message = useMessage()
+const appStore = useAppStore()
 const authStore = useAuthStore()
 const tableIsLoading = ref<boolean>(false)
 const editUserDialogShow = ref<boolean>(false)
@@ -24,6 +26,142 @@ const multiAccountSwitch = ref<boolean>(authStore.multiAccountSwitch)
 const togglingMultiAccount = ref<boolean>(false)
 let publicVisitMutationVer = 0
 let multiAccountSwitchMutationVer = 0
+let sloganMutationVer = 0
+
+const panelDefaultSlogan = computed(() => t('adminSettingUsers.panelDefaultSlogan'))
+const extensionDefaultSlogan = computed(() => t('adminSettingUsers.extensionDefaultSlogan'))
+const panelSloganDraft = ref<string>(
+  sanitizeSloganText(appStore.panelSlogan, PANEL_SLOGAN_MAX_LENGTH) || panelDefaultSlogan.value,
+)
+const extensionSloganDraft = ref<string>(
+  sanitizeSloganText(appStore.extensionSlogan, EXTENSION_SLOGAN_MAX_LENGTH) || extensionDefaultSlogan.value,
+)
+const activeSloganField = ref<'panel' | 'extension' | null>(null)
+const savingSlogan = ref<boolean>(false)
+
+function resolveStoredSlogan(raw: string, defaultText: string, maxLength: number): string {
+  const cleaned = sanitizeSloganText(raw, maxLength)
+  if (!cleaned || cleaned === defaultText)
+    return ''
+  return cleaned
+}
+
+const hasCustomSlogan = computed(() => {
+  const panelStored = resolveStoredSlogan(panelSloganDraft.value, panelDefaultSlogan.value, PANEL_SLOGAN_MAX_LENGTH)
+  const extStored = resolveStoredSlogan(extensionSloganDraft.value, extensionDefaultSlogan.value, EXTENSION_SLOGAN_MAX_LENGTH)
+  return Boolean(
+    panelStored
+    || extStored
+    || sanitizeSloganText(appStore.panelSlogan, PANEL_SLOGAN_MAX_LENGTH)
+    || sanitizeSloganText(appStore.extensionSlogan, EXTENSION_SLOGAN_MAX_LENGTH),
+  )
+})
+
+watch(
+  [() => appStore.panelSlogan, panelDefaultSlogan],
+  ([stored, def]) => {
+    if (activeSloganField.value === 'panel')
+      return
+    const next = sanitizeSloganText(stored, PANEL_SLOGAN_MAX_LENGTH) || def
+    if (panelSloganDraft.value !== next)
+      panelSloganDraft.value = next
+  },
+)
+
+watch(
+  [() => appStore.extensionSlogan, extensionDefaultSlogan],
+  ([stored, def]) => {
+    if (activeSloganField.value === 'extension')
+      return
+    const next = sanitizeSloganText(stored, EXTENSION_SLOGAN_MAX_LENGTH) || def
+    if (extensionSloganDraft.value !== next)
+      extensionSloganDraft.value = next
+  },
+)
+
+function handleSloganBlur(field: 'panel' | 'extension') {
+  if (activeSloganField.value === field)
+    activeSloganField.value = null
+  if (field === 'panel') {
+    const stored = resolveStoredSlogan(panelSloganDraft.value, panelDefaultSlogan.value, PANEL_SLOGAN_MAX_LENGTH)
+    panelSloganDraft.value = stored || panelDefaultSlogan.value
+  }
+  else {
+    const stored = resolveStoredSlogan(extensionSloganDraft.value, extensionDefaultSlogan.value, EXTENSION_SLOGAN_MAX_LENGTH)
+    extensionSloganDraft.value = stored || extensionDefaultSlogan.value
+  }
+}
+
+async function handleSaveSlogans() {
+  if (savingSlogan.value)
+    return
+  const panelStored = resolveStoredSlogan(panelSloganDraft.value, panelDefaultSlogan.value, PANEL_SLOGAN_MAX_LENGTH)
+  const extStored = resolveStoredSlogan(extensionSloganDraft.value, extensionDefaultSlogan.value, EXTENSION_SLOGAN_MAX_LENGTH)
+  panelSloganDraft.value = panelStored || panelDefaultSlogan.value
+  extensionSloganDraft.value = extStored || extensionDefaultSlogan.value
+  sloganMutationVer += 1
+  savingSlogan.value = true
+  try {
+    const res = await setSlogan({
+      panelSlogan: panelStored,
+      extensionSlogan: extStored,
+    })
+    if (res.code === 0) {
+      const savedPanel = sanitizeSloganText(res.data?.panelSlogan ?? panelStored, PANEL_SLOGAN_MAX_LENGTH)
+      const savedExt = sanitizeSloganText(res.data?.extensionSlogan ?? extStored, EXTENSION_SLOGAN_MAX_LENGTH)
+      appStore.setSlogans({ panelSlogan: savedPanel, extensionSlogan: savedExt })
+      panelSloganDraft.value = savedPanel || panelDefaultSlogan.value
+      extensionSloganDraft.value = savedExt || extensionDefaultSlogan.value
+      message.success(t('adminSettingUsers.sloganSaved'))
+    }
+    else if (!isApiErrorNotified(res)) {
+      message.error(res.msg || t('adminSettingUsers.sloganSaveFailed'))
+    }
+  }
+  catch {
+    message.error(t('common.networkError'))
+  }
+  finally {
+    savingSlogan.value = false
+  }
+}
+
+async function handleResetDefaultSlogans() {
+  if (savingSlogan.value || !hasCustomSlogan.value)
+    return
+  activeSloganField.value = null
+  sloganMutationVer += 1
+  savingSlogan.value = true
+  try {
+    const res = await setSlogan({
+      panelSlogan: '',
+      extensionSlogan: '',
+    })
+    if (res.code === 0) {
+      appStore.setSlogans({ panelSlogan: '', extensionSlogan: '' })
+      panelSloganDraft.value = panelDefaultSlogan.value
+      extensionSloganDraft.value = extensionDefaultSlogan.value
+      message.success(t('adminSettingUsers.sloganResetSuccess'))
+    }
+    else if (!isApiErrorNotified(res)) {
+      message.error(res.msg || t('adminSettingUsers.sloganSaveFailed'))
+    }
+  }
+  catch {
+    message.error(t('common.networkError'))
+  }
+  finally {
+    savingSlogan.value = false
+  }
+}
+
+function handleSloganEnter(field: 'panel' | 'extension', e: KeyboardEvent) {
+  if (isImeComposing(e))
+    return
+  e.preventDefault()
+  handleSloganBlur(field)
+  void handleSaveSlogans()
+}
 
 const totalAdminCount = ref<number | null>(null)
 const totalUserCount = ref<number | null>(null)
@@ -376,6 +514,20 @@ async function deletes(ids: number[]) {
 onMounted(() => {
   const initPublicVer = publicVisitMutationVer
   const initMultiVer = multiAccountSwitchMutationVer
+  const initSloganVer = sloganMutationVer
+  getSlogan().then(({ code, data }) => {
+    if (initSloganVer !== sloganMutationVer || savingSlogan.value)
+      return
+    if (code === 0 && data) {
+      const nextPanel = sanitizeSloganText(data.panelSlogan, PANEL_SLOGAN_MAX_LENGTH)
+      const nextExt = sanitizeSloganText(data.extensionSlogan, EXTENSION_SLOGAN_MAX_LENGTH)
+      appStore.setSlogans({ panelSlogan: nextPanel, extensionSlogan: nextExt })
+      if (activeSloganField.value !== 'panel')
+        panelSloganDraft.value = nextPanel || panelDefaultSlogan.value
+      if (activeSloganField.value !== 'extension')
+        extensionSloganDraft.value = nextExt || extensionDefaultSlogan.value
+    }
+  }).catch(() => {})
   getPublicVisitUser<User.Info>().then(({ code, data }) => {
     if (initPublicVer !== publicVisitMutationVer)
       return
@@ -407,9 +559,78 @@ onMounted(() => {
 
 <template>
   <div class="sp-users-wrap">
-    <div class="sp-users-notice">
-      {{ $t('adminSettingUsers.alertText') }}
-    </div>
+    <!-- 全站 Slogan 设置卡片（仅管理员可修改，全局生效） -->
+    <section class="sp-users-slogan-card">
+      <div class="sp-users-slogan-head">
+        <div class="sp-users-slogan-head-left">
+          <h3 class="sp-users-slogan-title">
+            {{ $t('adminSettingUsers.sloganTitle') }}
+          </h3>
+          <span class="sp-users-slogan-desc">{{ $t('adminSettingUsers.sloganDesc') }}</span>
+        </div>
+        <div class="sp-users-slogan-actions">
+          <button
+            type="button"
+            class="sp-users-reset-link"
+            :disabled="!hasCustomSlogan || savingSlogan"
+            @click="handleResetDefaultSlogans"
+          >
+            <span>{{ $t('adminSettingUsers.sloganResetDefault') }}</span>
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="sp-users-reset-arrow"
+              aria-hidden="true"
+            >
+              <path d="M6 3.75 10.25 8 6 12.25" />
+            </svg>
+          </button>
+          <NButton
+            type="primary"
+            size="small"
+            :loading="savingSlogan"
+            @click="handleSaveSlogans"
+          >
+            {{ $t('common.save') }}
+          </NButton>
+        </div>
+      </div>
+
+      <div class="sp-users-slogan-grid">
+        <div class="sp-users-slogan-field">
+          <span class="sp-users-slogan-label">{{ $t('adminSettingUsers.panelSloganLabel') }}</span>
+          <NInput
+            v-model:value="panelSloganDraft"
+            size="small"
+            clearable
+            :maxlength="PANEL_SLOGAN_MAX_LENGTH"
+            :placeholder="panelDefaultSlogan"
+            :input-props="{ 'aria-label': $t('adminSettingUsers.panelSloganLabel') }"
+            @focus="activeSloganField = 'panel'"
+            @blur="handleSloganBlur('panel')"
+            @keydown.enter="handleSloganEnter('panel', $event)"
+          />
+        </div>
+        <div class="sp-users-slogan-field">
+          <span class="sp-users-slogan-label">{{ $t('adminSettingUsers.extensionSloganLabel') }}</span>
+          <NInput
+            v-model:value="extensionSloganDraft"
+            size="small"
+            clearable
+            :maxlength="EXTENSION_SLOGAN_MAX_LENGTH"
+            :placeholder="extensionDefaultSlogan"
+            :input-props="{ 'aria-label': $t('adminSettingUsers.extensionSloganLabel') }"
+            @focus="activeSloganField = 'extension'"
+            @blur="handleSloganBlur('extension')"
+            @keydown.enter="handleSloganEnter('extension', $event)"
+          />
+        </div>
+      </div>
+    </section>
 
     <div class="sp-users-toolbar">
       <div class="sp-users-toolbar-left">
@@ -488,13 +709,110 @@ onMounted(() => {
 .sp-users-wrap {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
-.sp-users-notice {
+.sp-users-slogan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--sp-border);
+}
+
+.sp-users-slogan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sp-users-slogan-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sp-users-slogan-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--sp-ink);
+}
+
+.sp-users-slogan-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--sp-ink-muted);
+}
+
+.sp-users-slogan-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.sp-users-reset-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
   font-size: 12.5px;
-  line-height: 1.5;
+  font-weight: 500;
   color: var(--sp-ink-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--sp-dur-fast) var(--sp-ease), opacity var(--sp-dur-fast) var(--sp-ease);
+}
+
+.sp-users-reset-link:hover:not(:disabled) {
+  color: var(--sp-accent);
+}
+
+.sp-users-reset-link:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.sp-users-reset-arrow {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.sp-users-slogan-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.sp-users-slogan-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sp-users-slogan-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--sp-ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 720px) {
+  .sp-users-slogan-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
 }
 
 .sp-users-toolbar {

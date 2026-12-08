@@ -1,4 +1,5 @@
 import { BRIDGE_CHANNEL, BRIDGE_VERSION } from '@/shared/types'
+import { sanitizeExtensionSlogan } from '@/shared/slogan'
 
 const AUTH_KEY = 'AUTH_TOKEN'
 const APP_SETTING_KEY = 'appSetting'
@@ -13,6 +14,7 @@ interface LocalAuthSnapshot {
 interface LocalAppSettingSnapshot {
   theme: 'system' | 'light' | 'dark'
   language: 'system' | 'zh-CN' | 'zh-TW' | 'en-US'
+  extensionSlogan: string
 }
 
 interface LocalRadiusSnapshot {
@@ -52,11 +54,12 @@ function readLocalAppSetting(): LocalAppSettingSnapshot {
   try {
     const raw = window.localStorage.getItem(APP_SETTING_KEY)
     if (!raw)
-      return { theme: 'system', language: 'system' }
+      return { theme: 'system', language: 'system', extensionSlogan: '' }
     const parsed = JSON.parse(raw) as {
-      data?: { theme?: string; language?: string }
+      data?: { theme?: string; language?: string; extensionSlogan?: unknown }
       theme?: string
       language?: string
+      extensionSlogan?: unknown
     }
     const data = parsed?.data && typeof parsed.data === 'object' ? parsed.data : parsed
     const rawTheme = data?.theme
@@ -64,10 +67,11 @@ function readLocalAppSetting(): LocalAppSettingSnapshot {
     return {
       theme: rawTheme === 'light' || rawTheme === 'dark' ? rawTheme : 'system',
       language: rawLang === 'zh-CN' || rawLang === 'zh-TW' || rawLang === 'en-US' ? rawLang : 'system',
+      extensionSlogan: sanitizeExtensionSlogan(data?.extensionSlogan),
     }
   }
   catch {
-    return { theme: 'system', language: 'system' }
+    return { theme: 'system', language: 'system', extensionSlogan: '' }
   }
 }
 
@@ -263,6 +267,9 @@ function initBridge(): void {
           theme: typeof data.theme === 'string' ? data.theme : appSetting.theme,
           globalRadiusEnabled: typeof data.globalRadiusEnabled === 'boolean' ? data.globalRadiusEnabled : radiusSetting.globalRadiusEnabled,
           globalRadiusPx: typeof data.globalRadiusPx === 'number' ? data.globalRadiusPx : radiusSetting.globalRadiusPx,
+          extensionSlogan: typeof data.extensionSlogan === 'string'
+            ? sanitizeExtensionSlogan(data.extensionSlogan)
+            : appSetting.extensionSlogan,
         },
         (resp, runtimeError) => {
           if (runtimeError) {
@@ -307,6 +314,9 @@ function initBridge(): void {
           theme: typeof data.theme === 'string' ? data.theme : appSetting.theme,
           globalRadiusEnabled: typeof data.globalRadiusEnabled === 'boolean' ? data.globalRadiusEnabled : radiusSetting.globalRadiusEnabled,
           globalRadiusPx: typeof data.globalRadiusPx === 'number' ? data.globalRadiusPx : radiusSetting.globalRadiusPx,
+          extensionSlogan: typeof data.extensionSlogan === 'string'
+            ? sanitizeExtensionSlogan(data.extensionSlogan)
+            : appSetting.extensionSlogan,
         },
         (resp, runtimeError) => {
           if (runtimeError)
@@ -331,6 +341,7 @@ function initBridge(): void {
         language: typeof data.language === 'string' ? data.language : undefined,
         globalRadiusEnabled: typeof data.globalRadiusEnabled === 'boolean' ? data.globalRadiusEnabled : undefined,
         globalRadiusPx: typeof data.globalRadiusPx === 'number' ? data.globalRadiusPx : undefined,
+        extensionSlogan: typeof data.extensionSlogan === 'string' ? sanitizeExtensionSlogan(data.extensionSlogan) : undefined,
       })
       return
     }
@@ -370,6 +381,7 @@ function initBridge(): void {
               language: app.language,
               globalRadiusEnabled: radius.globalRadiusEnabled,
               globalRadiusPx: radius.globalRadiusPx,
+              extensionSlogan: app.extensionSlogan,
             })
           }
           else {
@@ -426,6 +438,7 @@ function initBridge(): void {
       language: appSetting.language,
       globalRadiusEnabled: radiusSetting.globalRadiusEnabled,
       globalRadiusPx: radiusSetting.globalRadiusPx,
+      extensionSlogan: appSetting.extensionSlogan,
     })
   }
 }

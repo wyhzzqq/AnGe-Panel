@@ -251,6 +251,7 @@ function triggerAutoConnect(silent = false) {
     language: normalizeLangForExt(),
     globalRadiusEnabled: radiusEnabled,
     globalRadiusPx: radiusPx,
+    extensionSlogan: (appStore.extensionSlogan || '').trim(),
   })
 
   pendingConnectTimer = setTimeout(() => {

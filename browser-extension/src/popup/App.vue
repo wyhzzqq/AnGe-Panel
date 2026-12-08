@@ -749,6 +749,7 @@ onBeforeUnmount(() => {
         :session="session"
         :effective-dark="effectiveDark"
         :lang="resolvedLang"
+        :custom-slogan="prefs.extensionSlogan"
         :update-info="effectiveUpdateInfo"
         @open-sync="handleOpenSync"
         @open-settings="viewMode = 'settings'"

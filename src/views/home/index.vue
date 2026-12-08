@@ -8,6 +8,7 @@ import { Clock, SearchBox } from '@/components/deskModule'
 import { SvgIcon } from '@/components/common'
 import { deletes, edit, getListWithGroups, saveSortBatch } from '@/api/panel/itemIcon'
 import { edit as editGroupApi, saveSort as saveGroupSortApi } from '@/api/panel/itemIconGroup'
+import { get as getAboutInfo } from '@/api/system/about'
 import { copyToClipboard, getAccountAvatarInitial, getAccountDisplayName, isImeComposing, isSafeNavigationUrl, logoutAccountSession, resetMobileViewportScale, sanitizeFooterHtml, setTitle, switchToSavedAccount, toSafeCssUrl, updateLocalUserInfo } from '@/utils/cmn'
 import { consumePendingSessionToast } from '@/utils/authCache'
 import { renderLanguageOptionIcon } from '@/utils/choiceIcons'
@@ -2814,6 +2815,14 @@ onMounted(() => {
   updateLocalUserInfo()
   getList()
   panelState.updatePanelConfigByCloud()
+  getAboutInfo().then((res) => {
+    if (res.code === 0 && res.data) {
+      appStore.setSlogans({
+        panelSlogan: typeof res.data.panelSlogan === 'string' ? res.data.panelSlogan : undefined,
+        extensionSlogan: typeof res.data.extensionSlogan === 'string' ? res.data.extensionSlogan : undefined,
+      })
+    }
+  }).catch(() => {})
   setTitle()
   const pendingToast = consumePendingSessionToast()
   if (pendingToast)

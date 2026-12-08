@@ -8,6 +8,7 @@ import (
 	"sun-panel/api/api_v1/common/apiReturn"
 	"sun-panel/global"
 	"sun-panel/lib/cmn"
+	"sun-panel/lib/cmn/systemSetting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -185,14 +186,17 @@ func detectOSReleaseWith(envOverride, runtimeEnv, goos string, readFile func(str
 func (a *About) Get(c *gin.Context) {
 	version := cmn.GetSysVersionInfo()
 	env := detectRuntimeEnv()
+	slogans := systemSetting.GetSloganConfig(global.SystemSetting)
 	apiReturn.SuccessData(c, gin.H{
-		"appName":       "AnGe-Panel",
-		"versionName":   strings.TrimSpace(version.Version),
-		"versionCode":   version.Version_code,
-		"runtimeEnv":    env,
-		"osRelease":     detectOSRelease(env),
-		"goArch":        runtime.GOARCH,
-		"archLabel":     formatArchLabel(runtime.GOARCH),
-		"canSelfUpdate": canSelfUpdateFor(env, runtime.GOARCH),
+		"appName":         "AnGe-Panel",
+		"versionName":     strings.TrimSpace(version.Version),
+		"versionCode":     version.Version_code,
+		"runtimeEnv":      env,
+		"osRelease":       detectOSRelease(env),
+		"goArch":          runtime.GOARCH,
+		"archLabel":       formatArchLabel(runtime.GOARCH),
+		"canSelfUpdate":   canSelfUpdateFor(env, runtime.GOARCH),
+		"panelSlogan":     slogans.PanelSlogan,
+		"extensionSlogan": slogans.ExtensionSlogan,
 	})
 }

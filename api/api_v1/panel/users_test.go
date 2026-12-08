@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sun-panel/api/api_v1/middleware"
 	"sun-panel/global"
 	"sun-panel/lib/cache"
@@ -448,5 +449,135 @@ func TestUsersMultiAccountSwitchGetAndSet(t *testing.T) {
 	}
 	if code, _ := writeFlagRaw(true); code == 0 {
 		t.Fatalf("expected re-enabling to be rejected when only 1 account remains")
+	}
+}
+
+func TestUsersSloganAdminOnlyAndSanitization(t *testing.T) {
+	db, _ := setupPanelTestEnv(t)
+	if err := db.AutoMigrate(&models.SystemSetting{}); err != nil {
+		t.Fatalf("automigrate system_setting failed: %v", err)
+	}
+	prevModelsDB := models.Db
+	prevSetting := global.SystemSetting
+	models.Db = db
+	global.SystemSetting = &systemSetting.SystemSettingCache{}
+	t.Cleanup(func() {
+		models.Db = prevModelsDB
+		global.SystemSetting = prevSetting
+	})
+
+	admin := models.User{
+		Username: "admin_slogan",
+		Password: cmn.PasswordEncryption("123456"),
+		Name:     "Admin",
+		Status:   1,
+		Role:     1,
+	}
+	regular := models.User{
+		Username: "regular_slogan",
+		Password: cmn.PasswordEncryption("123456"),
+		Name:     "Regular",
+		Status:   1,
+		Role:     2,
+	}
+	db.Create(&admin)
+	db.Create(&regular)
+
+	api := UsersApi{}
+	rAdmin := newTestRouterWithUser(admin)
+	rAdmin.POST("/users/getSlogan", middleware.AdminInterceptor, api.GetSlogan)
+	rAdmin.POST("/users/setSlogan", middleware.AdminInterceptor, api.SetSlogan)
+
+	readSlogans := func() systemSetting.SloganConfig {
+		w := httptest.NewRecorder()
+		rAdmin.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/users/getSlogan", nil))
+		var resp struct {
+			Code int                        `json:"code"`
+			Data systemSetting.SloganConfig `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Code != 0 {
+			t.Fatalf("getSlogan failed: %s", w.Body.String())
+		}
+		return resp.Data
+	}
+
+	// 1. 默认均为空字符串（由前端按语言回退默认文案）
+	if def := readSlogans(); def.PanelSlogan != "" || def.ExtensionSlogan != "" {
+		t.Fatalf("expected empty default slogans, got %+v", def)
+	}
+
+	// 2. 空载荷应拒绝
+	wEmpty := httptest.NewRecorder()
+	reqEmpty := httptest.NewRequest(http.MethodPost, "/users/setSlogan", bytes.NewReader([]byte(`{}`)))
+	reqEmpty.Header.Set("Content-Type", "application/json")
+	rAdmin.ServeHTTP(wEmpty, reqEmpty)
+	var emptyResp struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(wEmpty.Body.Bytes(), &emptyResp); err != nil || emptyResp.Code == 0 {
+		t.Fatalf("expected empty setSlogan payload rejected, got %s", wEmpty.Body.String())
+	}
+
+	// 3. 写入含换行、控制字符与超长文案，验证清洗与 80/40 rune 截断
+	longPanel := "主站\n\x00" + strings.Repeat("颜", 95)
+	longExt := "\t插件\r\n" + strings.Repeat("书", 50)
+	payload, _ := json.Marshal(map[string]string{
+		"panelSlogan":     longPanel,
+		"extensionSlogan": longExt,
+	})
+	wSet := httptest.NewRecorder()
+	reqSet := httptest.NewRequest(http.MethodPost, "/users/setSlogan", bytes.NewReader(payload))
+	reqSet.Header.Set("Content-Type", "application/json")
+	rAdmin.ServeHTTP(wSet, reqSet)
+	var setResp struct {
+		Code int                        `json:"code"`
+		Data systemSetting.SloganConfig `json:"data"`
+	}
+	if err := json.Unmarshal(wSet.Body.Bytes(), &setResp); err != nil || setResp.Code != 0 {
+		t.Fatalf("setSlogan failed: %s", wSet.Body.String())
+	}
+	if len([]rune(setResp.Data.PanelSlogan)) != systemSetting.PanelSloganMaxRunes || strings.ContainsAny(setResp.Data.PanelSlogan, "\r\n\x00") {
+		t.Fatalf("unexpected sanitized panelSlogan: %q (%d)", setResp.Data.PanelSlogan, len([]rune(setResp.Data.PanelSlogan)))
+	}
+	if len([]rune(setResp.Data.ExtensionSlogan)) != systemSetting.ExtensionSloganMaxRunes || strings.ContainsAny(setResp.Data.ExtensionSlogan, "\r\n\t") {
+		t.Fatalf("unexpected sanitized extensionSlogan: %q (%d)", setResp.Data.ExtensionSlogan, len([]rune(setResp.Data.ExtensionSlogan)))
+	}
+
+	// 4. 仅更新单字段不覆盖另一字段
+	partialPayload, _ := json.Marshal(map[string]string{"extensionSlogan": "极简书签助手"})
+	wPartial := httptest.NewRecorder()
+	reqPartial := httptest.NewRequest(http.MethodPost, "/users/setSlogan", bytes.NewReader(partialPayload))
+	reqPartial.Header.Set("Content-Type", "application/json")
+	rAdmin.ServeHTTP(wPartial, reqPartial)
+	afterPartial := readSlogans()
+	if afterPartial.ExtensionSlogan != "极简书签助手" || afterPartial.PanelSlogan != setResp.Data.PanelSlogan {
+		t.Fatalf("expected partial update preserve panelSlogan, got %+v", afterPartial)
+	}
+
+	// 5. 普通用户调用必须返回 1005 无权限
+	rReg := newTestRouterWithUser(regular)
+	rReg.POST("/users/getSlogan", middleware.AdminInterceptor, api.GetSlogan)
+	rReg.POST("/users/setSlogan", middleware.AdminInterceptor, api.SetSlogan)
+	for _, ep := range []string{"/users/getSlogan", "/users/setSlogan"} {
+		wReg := httptest.NewRecorder()
+		reqReg := httptest.NewRequest(http.MethodPost, ep, bytes.NewReader([]byte(`{"panelSlogan":"hack"}`)))
+		reqReg.Header.Set("Content-Type", "application/json")
+		rReg.ServeHTTP(wReg, reqReg)
+		var regResp struct {
+			Code int `json:"code"`
+		}
+		if err := json.Unmarshal(wReg.Body.Bytes(), &regResp); err != nil || regResp.Code != 1005 {
+			t.Fatalf("expected 1005 for regular user on %s, got %s", ep, wReg.Body.String())
+		}
+	}
+
+	// 6. 恢复默认（置空保存）
+	resetPayload, _ := json.Marshal(map[string]string{"panelSlogan": "   ", "extensionSlogan": ""})
+	wReset := httptest.NewRecorder()
+	reqReset := httptest.NewRequest(http.MethodPost, "/users/setSlogan", bytes.NewReader(resetPayload))
+	reqReset.Header.Set("Content-Type", "application/json")
+	rAdmin.ServeHTTP(wReset, reqReset)
+	if afterReset := readSlogans(); afterReset.PanelSlogan != "" || afterReset.ExtensionSlogan != "" {
+		t.Fatalf("expected empty slogans after reset, got %+v", afterReset)
 	}
 }
