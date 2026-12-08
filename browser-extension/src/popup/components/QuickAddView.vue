@@ -415,7 +415,10 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
             :disabled="controlsDisabled"
             @click="applyPrimaryDomain"
           >
-            {{ t('extractDomain') }}
+            <span>{{ t('extractDomain') }}</span>
+            <svg class="inline-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.25 2.5L7.75 6L4.25 9.5" />
+            </svg>
           </button>
         </div>
       </div>
@@ -676,11 +679,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
   letter-spacing: -0.02em;
 }
 
-/* 标题右侧工具：提取标题 | 域名前缀 | 域名 */
+/* 标题右侧工具：提取标题 | 域名前缀 | 域名 >（颜色与样式对齐设置页「重新检测 >」） */
 .title-tools {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
 }
 
 .title-tools.is-disabled {
@@ -688,20 +692,35 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', handleClickOutsi
 }
 
 .tool-link {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
-  color: var(--sp-ink-muted);
+  line-height: 1.4;
+  color: var(--sp-accent);
   display: inline-flex;
   align-items: center;
-  transition: color var(--sp-dur-fast) var(--sp-ease);
+  gap: 2px;
+  white-space: nowrap;
+  transition: color var(--sp-dur-fast) var(--sp-ease), opacity var(--sp-dur-fast) var(--sp-ease);
 }
 
 .tool-link:hover:not(:disabled) {
-  color: var(--sp-accent);
+  color: var(--sp-accent-hover);
+}
+
+.tool-link .inline-chevron {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  transition: transform var(--sp-dur-fast) var(--sp-ease);
+}
+
+.tool-link:hover:not(:disabled) .inline-chevron {
+  transform: translateX(1.5px);
 }
 
 .tool-sep {
   font-size: 11px;
+  line-height: 1;
   color: var(--sp-border-strong);
 }
 

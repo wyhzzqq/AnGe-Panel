@@ -215,3 +215,4 @@ export type RuntimeRequest =
   | { type: 'OPEN_PANEL_TAB'; origin?: string }
   | { type: 'CHECK_EXTENSION_UPDATE'; force?: boolean }
   | { type: 'OPEN_EXTENSION_DOWNLOAD'; url: string }
+  | { type: 'OPEN_BROWSER_SETTINGS'; url: string; fallbackUrl?: string }

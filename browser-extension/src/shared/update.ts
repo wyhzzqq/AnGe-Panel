@@ -105,8 +105,8 @@ export function isExtensionZipAssetName(name: string): boolean {
 }
 
 /**
- * 仅从明确的扩展独立标签（ext-v* / extension-v*）或带版本号的扩展包文件名中提取扩展版本号。
- * 绝不把主程序版本标签（如 v2.40）误判为扩展版本。
+ * 仅从明确的扩展独立标签（ext-v* / extension-v*）或带独立扩展版本号的附件名中提取扩展版本号。
+ * 绝不把主程序版本标签（如 v2.40）或其同名主程序附件（如 v2.28 下的 ange-panel-extension_2.28.zip）误判为扩展版本。
  */
 export function extractExplicitExtensionVersion(tagName: string, assetName: string): string {
   const tag = (tagName || '').trim()
@@ -119,17 +119,23 @@ export function extractExplicitExtensionVersion(tagName: string, assetName: stri
     }
   }
 
+  const normalizedTagVersion = normalizeVersion(tag)
   const asset = (assetName || '').trim()
   const lowerAsset = asset.toLowerCase()
+  let assetCandidate = ''
   if (lowerAsset.startsWith('ange-panel-extension-v') && lowerAsset.endsWith('.zip')) {
-    const candidate = normalizeVersion(asset.slice('ange-panel-extension-v'.length, -'.zip'.length))
-    if (candidate && /^\d+(\.\d+)*$/.test(candidate))
-      return candidate
+    assetCandidate = normalizeVersion(asset.slice('ange-panel-extension-v'.length, -'.zip'.length))
   }
-  if (lowerAsset.startsWith('ange-panel-extension_') && lowerAsset.endsWith('.zip')) {
-    const candidate = normalizeVersion(asset.slice('ange-panel-extension_'.length, -'.zip'.length))
-    if (candidate && /^\d+(\.\d+)*$/.test(candidate))
-      return candidate
+  else if (lowerAsset.startsWith('ange-panel-extension_') && lowerAsset.endsWith('.zip')) {
+    assetCandidate = normalizeVersion(asset.slice('ange-panel-extension_'.length, -'.zip'.length))
+  }
+
+  if (assetCandidate && /^\d+(\.\d+)*$/.test(assetCandidate)) {
+    // 非独立扩展标签（如 v2.28）下，若附件中的版本号与主程序标签版本号一致（如 ange-panel-extension_2.28.zip），
+    // 说明这是主程序版本号而非扩展版本号，必须忽略以防误报新版。
+    if (normalizedTagVersion && /^\d+(\.\d+)*$/.test(normalizedTagVersion) && compareVersions(assetCandidate, normalizedTagVersion) === 0)
+      return ''
+    return assetCandidate
   }
 
   return ''
@@ -153,14 +159,25 @@ export function pickLatestExtensionRelease(
   checkedAt = Date.now(),
 ): ExtensionUpdateInfo | null {
   const normCurrent = normalizeVersion(currentVersion)
-  let best: {
+  type Candidate = {
     version: string
     tagName: string
     assetName: string
     downloadUrl: string
     releaseUrl: string
     timestamp: number
-  } | null = null
+  }
+  let bestDedicated: Candidate | null = null
+  let bestFallback: Candidate | null = null
+
+  const pickBetter = (prev: Candidate | null, next: Candidate): Candidate => {
+    if (!prev)
+      return next
+    const cmp = compareVersions(next.version, prev.version)
+    if (cmp > 0 || (cmp === 0 && next.timestamp > prev.timestamp))
+      return next
+    return prev
+  }
 
   for (const rel of releases) {
     if (!rel || rel.draft || rel.prerelease)
@@ -196,32 +213,25 @@ export function pickLatestExtensionRelease(
       ? rawReleaseUrl
       : GITHUB_EXTENSION_RELEASES_PAGE
     const timestamp = parseTimestamp(rel.published_at, rel.created_at)
-
-    if (!best) {
-      best = {
-        version,
-        tagName,
-        assetName: chosen.name.trim(),
-        downloadUrl: chosen.browser_download_url.trim(),
-        releaseUrl,
-        timestamp,
-      }
-      continue
+    const candidate: Candidate = {
+      version,
+      tagName,
+      assetName: chosen.name.trim(),
+      downloadUrl: chosen.browser_download_url.trim(),
+      releaseUrl,
+      timestamp,
     }
 
-    const cmp = compareVersions(version, best.version)
-    if (cmp > 0 || (cmp === 0 && timestamp > best.timestamp)) {
-      best = {
-        version,
-        tagName,
-        assetName: chosen.name.trim(),
-        downloadUrl: chosen.browser_download_url.trim(),
-        releaseUrl,
-        timestamp,
-      }
+    // 优先只认独立扩展发布标签（ext-v* / extension-v*），避免主程序历史发布干扰扩展版本号比较
+    if (isDedicatedExtensionTag(tagName)) {
+      bestDedicated = pickBetter(bestDedicated, candidate)
+    }
+    else {
+      bestFallback = pickBetter(bestFallback, candidate)
     }
   }
 
+  const best = bestDedicated || bestFallback
   if (!best)
     return null
 

@@ -4,6 +4,7 @@ import { getPreferences, getSession, getUpdateCache, setUpdateCache } from '@/sh
 import {
   compareVersions,
   GITHUB_EXTENSION_RELEASES_API,
+  isDedicatedExtensionTag,
   normalizeVersion,
   parsePanelExtensionRelease,
   pickLatestExtensionRelease,
@@ -30,6 +31,9 @@ export async function getValidCachedUpdateInfo(): Promise<ExtensionUpdateInfo | 
     return null
   const cached = await getUpdateCache()
   if (!cached || normalizeVersion(cached.currentVersion) !== currentVersion)
+    return null
+  // 清理旧版逻辑误缓存的非独立扩展标签（例如历史上主程序 v2.28 附带的 ange-panel-extension_2.28.zip）
+  if (!isDedicatedExtensionTag(cached.tagName))
     return null
   return {
     ...cached,

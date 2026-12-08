@@ -14,8 +14,14 @@ import type {
 } from '@/shared/types'
 import { resolveLang, translate } from '@/shared/i18n'
 import { applyGlobalRadiusCssVars } from '@/shared/radius'
-import { DEFAULT_PREFERENCES, updatePreferences } from '@/shared/storage'
-import { normalizeVersion } from '@/shared/update'
+import {
+  detectPendingDiskVersion,
+  POPUP_LIFECYCLE_PORT,
+  readBuildVersion,
+  type PopupLifecycleMessage,
+} from '@/shared/reloadGuard'
+import { clearUpdateCache, DEFAULT_PREFERENCES, updatePreferences } from '@/shared/storage'
+import { formatVersionLabel, isDedicatedExtensionTag, normalizeVersion } from '@/shared/update'
 import { isSupportedPageUrl } from '@/shared/url'
 import HeaderBar from './components/HeaderBar.vue'
 import QuickAddView from './components/QuickAddView.vue'
@@ -53,10 +59,14 @@ const syncResult = ref<SyncImportResult | null>(null)
 const syncError = ref('')
 
 const extensionVersion = ref(readInstalledVersion())
+const pendingDiskVersion = ref(detectPendingDiskVersion(extensionVersion.value, readBuildVersion()))
+const pendingDiskVersionLabel = computed(() => formatVersionLabel(pendingDiskVersion.value))
 const updateInfo = ref<ExtensionUpdateInfo | null>(null)
+const effectiveUpdateInfo = computed(() => (pendingDiskVersion.value ? null : updateInfo.value))
 const checkingUpdate = ref(false)
 const updateCheckFeedback = ref<'idle' | 'latest' | 'error'>('idle')
 let updateFeedbackTimer: number | null = null
+let lifecyclePort: chrome.runtime.Port | null = null
 
 function readInstalledVersion(): string {
   try {
@@ -224,6 +234,14 @@ async function refreshPanelAppearance() {
   }
 }
 
+function sanitizeUpdateInfo(info: ExtensionUpdateInfo | null | undefined): ExtensionUpdateInfo | null {
+  if (!info || !isDedicatedExtensionTag(info.tagName))
+    return null
+  if (normalizeVersion(info.currentVersion) !== extensionVersion.value)
+    return null
+  return info
+}
+
 async function checkForExtensionUpdate(force = false) {
   if (checkingUpdate.value)
     return
@@ -240,9 +258,10 @@ async function checkForExtensionUpdate(force = false) {
       type: 'CHECK_EXTENSION_UPDATE',
       force,
     })
-    if (res?.ok && res.updateInfo) {
-      updateInfo.value = res.updateInfo
-      if (force && !res.updateInfo.hasUpdate) {
+    const safeUpdate = res?.ok ? sanitizeUpdateInfo(res.updateInfo) : null
+    if (safeUpdate) {
+      updateInfo.value = safeUpdate
+      if (force && !safeUpdate.hasUpdate) {
         showTemporaryUpdateFeedback('latest')
       }
     }
@@ -267,6 +286,54 @@ async function handleDownloadUpdate() {
     type: 'OPEN_EXTENSION_DOWNLOAD',
     url,
   })
+}
+
+async function handleOpenBrowserSettings(payload: { url: string; fallbackUrl?: string }) {
+  await sendRuntime({
+    type: 'OPEN_BROWSER_SETTINGS',
+    url: payload.url,
+    fallbackUrl: payload.fallbackUrl,
+  })
+}
+
+function armBackgroundReloadOnClose(targetVersion: string) {
+  if (!targetVersion || lifecyclePort)
+    return
+  try {
+    const port = chrome.runtime.connect({ name: POPUP_LIFECYCLE_PORT })
+    lifecyclePort = port
+    const msg: PopupLifecycleMessage = {
+      type: 'ARM_RELOAD_ON_CLOSE',
+      targetVersion,
+    }
+    port.postMessage(msg)
+    port.onDisconnect.addListener(() => {
+      if (lifecyclePort === port)
+        lifecyclePort = null
+    })
+  }
+  catch {
+    lifecyclePort = null
+  }
+}
+
+async function handleReloadExtension() {
+  if (lifecyclePort) {
+    try {
+      const msg: PopupLifecycleMessage = { type: 'CANCEL_ARMED_RELOAD' }
+      lifecyclePort.postMessage(msg)
+    }
+    catch {
+      // ignore port closed
+    }
+  }
+  try {
+    await clearUpdateCache()
+  }
+  catch {
+    // 忽略缓存清理失败，继续重载扩展
+  }
+  chrome.runtime.reload()
 }
 
 async function probeForPanel() {
@@ -310,8 +377,7 @@ async function bootstrap() {
 
   if (state?.preferences)
     prefs.value = state.preferences
-  if (state?.updateInfo)
-    updateInfo.value = state.updateInfo
+  updateInfo.value = sanitizeUpdateInfo(state?.updateInfo)
   lastPanelOrigin.value = state?.lastPanelOrigin || ''
   session.value = state?.session || null
 
@@ -583,11 +649,9 @@ const onStorageChanged = (changes: { [key: string]: chrome.storage.StorageChange
       ...(changes.ange_panel_preferences.newValue as Partial<ExtensionPreferences>),
     }
   }
-  if (changes.ange_panel_update_cache?.newValue) {
-    const nextUpdate = changes.ange_panel_update_cache.newValue as ExtensionUpdateInfo
-    if (normalizeVersion(nextUpdate.currentVersion) === extensionVersion.value) {
-      updateInfo.value = nextUpdate
-    }
+  if (changes.ange_panel_update_cache) {
+    const nextUpdate = changes.ange_panel_update_cache.newValue as ExtensionUpdateInfo | undefined
+    updateInfo.value = sanitizeUpdateInfo(nextUpdate)
   }
   if (changes.ange_panel_session) {
     const prev = (changes.ange_panel_session.oldValue as PanelSession | undefined) || null
@@ -622,6 +686,9 @@ const onStorageChanged = (changes: { [key: string]: chrome.storage.StorageChange
 onMounted(() => {
   mq?.addEventListener('change', onMediaChange)
   chrome.storage.onChanged.addListener(onStorageChanged)
+  if (pendingDiskVersion.value) {
+    armBackgroundReloadOnClose(pendingDiskVersion.value)
+  }
   void bootstrap()
 })
 
@@ -634,12 +701,31 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="popup-shell">
+    <!-- 检测到本地磁盘已覆盖新版但扩展尚未重载时的温和顶部提示条（不秒关弹窗，关闭弹窗后后台也会静默自动重载） -->
+    <div v-if="pendingDiskVersionLabel" class="disk-reload-banner" role="status">
+      <div class="disk-reload-left">
+        <svg class="disk-reload-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+          <polyline points="21 3 21 9 15 9" />
+        </svg>
+        <span class="disk-reload-text">{{ t('pendingReloadBanner', { version: pendingDiskVersionLabel }) }}</span>
+      </div>
+      <button
+        type="button"
+        class="disk-reload-btn"
+        :title="t('reloadNowTip')"
+        @click="handleReloadExtension"
+      >
+        {{ t('reloadNowBtn') }}
+      </button>
+    </div>
+
     <!-- 连接设置子页面（已连接与未连接态均可进入，支持重新配置或切换站点） -->
     <SettingsView
       v-if="viewMode === 'settings'"
       :lang="resolvedLang"
       :extension-version="extensionVersion"
-      :update-info="updateInfo"
+      :update-info="effectiveUpdateInfo"
       :checking-update="checkingUpdate"
       :update-feedback="updateCheckFeedback"
       :session="session"
@@ -652,6 +738,8 @@ onBeforeUnmount(() => {
       @disconnect="handleDisconnect"
       @check-update="checkForExtensionUpdate(true)"
       @download-update="handleDownloadUpdate"
+      @reload-extension="handleReloadExtension"
+      @open-browser-settings="handleOpenBrowserSettings"
     />
 
     <!-- 未连接等待自动配对态 -->
@@ -660,7 +748,7 @@ onBeforeUnmount(() => {
         :session="null"
         :effective-dark="effectiveDark"
         :lang="resolvedLang"
-        :update-info="updateInfo"
+        :update-info="effectiveUpdateInfo"
         @open-settings="viewMode = 'settings'"
       />
       <AwaitConnectView
@@ -694,7 +782,7 @@ onBeforeUnmount(() => {
         :session="session"
         :effective-dark="effectiveDark"
         :lang="resolvedLang"
-        :update-info="updateInfo"
+        :update-info="effectiveUpdateInfo"
         @open-sync="handleOpenSync"
         @open-settings="viewMode = 'settings'"
         @open-panel="handleOpenPanel"
@@ -726,5 +814,71 @@ onBeforeUnmount(() => {
   width: 380px;
   background-color: var(--sp-surface);
   color: var(--sp-ink);
+}
+
+.disk-reload-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--sp-border);
+  background-color: var(--sp-accent-tint);
+}
+
+.disk-reload-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.disk-reload-svg {
+  width: 13.5px;
+  height: 13.5px;
+  color: var(--sp-accent);
+  flex-shrink: 0;
+}
+
+.disk-reload-text {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sp-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.disk-reload-btn {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--sp-ui-radius-xs);
+  border: 1px solid var(--sp-btn-primary-border);
+  background-color: var(--sp-btn-primary-bg);
+  color: var(--sp-btn-primary-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: var(--sp-btn-primary-shadow);
+  transition:
+    background-color var(--sp-dur-fast) var(--sp-ease),
+    border-color var(--sp-dur-fast) var(--sp-ease),
+    transform var(--sp-dur-fast) var(--sp-ease);
+}
+
+.disk-reload-btn:hover {
+  background-color: var(--sp-btn-primary-hover);
+  border-color: var(--sp-btn-primary-border-hover);
+  color: #FFFFFF;
+}
+
+.disk-reload-btn:active {
+  background-color: var(--sp-btn-primary-pressed);
+  transform: scale(0.97);
 }
 </style>

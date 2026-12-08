@@ -11,10 +11,10 @@ import type {
   SyncImportResult,
 } from '@/shared/types'
 import { flattenSourceBookmarks, resolveBookmarkRoots } from '@/shared/bookmarks'
+import { detectBrowserProfile } from '@/shared/browserInfo'
 import { translate } from '@/shared/i18n'
 import { buildTextIconInfo } from '@/shared/textIcon'
 import {
-  detectBrowserBrand,
   extractSyncDedupKey,
   formatCompactUrlDisplay,
 } from '@/shared/url'
@@ -44,7 +44,7 @@ const emit = defineEmits<{
 const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
   translate(props.lang, key, params)
 
-const browserBrand = detectBrowserBrand()
+const browserProfile = detectBrowserProfile()
 const activeTarget = ref<GroupType>('website')
 const dedupMode = ref<SyncDedupMode>('domain')
 const dedupDropdownOpen = ref(false)
@@ -64,11 +64,9 @@ const expandedFolderIds = ref<Set<string>>(new Set())
 const failedIconIds = ref<Set<string>>(new Set())
 
 const bookmarkSourceLabel = computed(() => {
-  if (browserBrand === 'edge')
-    return t('selectBookmarkGroupEdge')
-  if (browserBrand === 'chrome')
-    return t('selectBookmarkGroupChrome')
-  return t('selectBookmarkGroupGeneric')
+  if (browserProfile.id === 'generic')
+    return t('selectBookmarkGroupGeneric')
+  return t('selectBookmarkGroupNamed', { browser: browserProfile.names[props.lang] })
 })
 
 const dedupOptions = computed<Array<{ value: SyncDedupMode; label: string }>>(() => [

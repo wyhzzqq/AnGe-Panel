@@ -10,6 +10,7 @@ const KEY_LAST_ORIGIN = 'ange_panel_last_origin'
 const KEY_PREFS = 'ange_panel_preferences'
 const KEY_GROUPS_CACHE = 'ange_panel_groups_cache'
 const KEY_UPDATE_CACHE = 'ange_panel_update_cache'
+const KEY_AUTO_RELOADED_VERSION = 'ange_panel_auto_reloaded_version'
 
 export const DEFAULT_PREFERENCES: ExtensionPreferences = {
   theme: 'system',
@@ -87,4 +88,21 @@ export async function getUpdateCache(): Promise<ExtensionUpdateInfo | null> {
 
 export async function setUpdateCache(info: ExtensionUpdateInfo): Promise<void> {
   await chrome.storage.local.set({ [KEY_UPDATE_CACHE]: info })
+}
+
+export async function clearUpdateCache(): Promise<void> {
+  await chrome.storage.local.remove(KEY_UPDATE_CACHE)
+}
+
+export async function getAutoReloadedVersion(): Promise<string> {
+  const res = await chrome.storage.local.get(KEY_AUTO_RELOADED_VERSION)
+  return typeof res[KEY_AUTO_RELOADED_VERSION] === 'string' ? res[KEY_AUTO_RELOADED_VERSION] : ''
+}
+
+export async function setAutoReloadedVersion(version: string): Promise<void> {
+  await chrome.storage.local.set({ [KEY_AUTO_RELOADED_VERSION]: version })
+}
+
+export async function clearAutoReloadedVersion(): Promise<void> {
+  await chrome.storage.local.remove(KEY_AUTO_RELOADED_VERSION)
 }

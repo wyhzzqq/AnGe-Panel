@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { DetectedPanelTab, ExtensionUpdateInfo, PanelSession, ResolvedLang } from '@/shared/types'
+import { detectBrowserProfile } from '@/shared/browserInfo'
 import { translate } from '@/shared/i18n'
 import { formatVersionLabel } from '@/shared/update'
 
@@ -29,10 +30,75 @@ const emit = defineEmits<{
   (e: 'disconnect'): void
   (e: 'check-update'): void
   (e: 'download-update'): void
+  (e: 'reload-extension'): void
+  (e: 'open-browser-settings', payload: { url: string; fallbackUrl?: string }): void
 }>()
 
 const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
   translate(props.lang, key, params)
+
+const browserProfile = detectBrowserProfile()
+const browserName = computed(() => browserProfile.names[props.lang])
+const browserHomeLabel = computed(() => browserProfile.homeLabels[props.lang])
+const browserStartupLabel = computed(() => browserProfile.startupLabels[props.lang])
+const browserSetPrefix = computed(() => t('setBrowserPrefix', { browser: browserName.value }))
+
+const settingsCopiedTip = ref('')
+let copiedTipTimer: number | null = null
+
+function clearCopiedTipTimer() {
+  if (copiedTipTimer !== null) {
+    window.clearTimeout(copiedTipTimer)
+    copiedTipTimer = null
+  }
+}
+
+async function copyOriginToClipboard(origin: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(origin)
+      return true
+    }
+  }
+  catch {
+    // 降级到 textarea 复制
+  }
+  try {
+    const textarea = document.createElement('textarea')
+    textarea.value = origin
+    textarea.setAttribute('readonly', 'true')
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    textarea.style.pointerEvents = 'none'
+    document.body.appendChild(textarea)
+    textarea.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(textarea)
+    return ok
+  }
+  catch {
+    return false
+  }
+}
+
+async function handleOpenBrowserSettings(target: 'home' | 'startup') {
+  const origin = props.session?.origin?.trim()
+  if (!origin)
+    return
+  await copyOriginToClipboard(origin)
+  clearCopiedTipTimer()
+  settingsCopiedTip.value = t('copiedAndOpeningSettings')
+  copiedTipTimer = window.setTimeout(() => {
+    settingsCopiedTip.value = ''
+    copiedTipTimer = null
+  }, 2600)
+
+  const url = target === 'home' ? browserProfile.homeSettingsUrl : browserProfile.startupSettingsUrl
+  const fallbackUrl = target === 'home'
+    ? browserProfile.fallbackHomeSettingsUrl
+    : browserProfile.fallbackStartupSettingsUrl
+  emit('open-browser-settings', { url, fallbackUrl })
+}
 
 const installedVersionLabel = computed(() => formatVersionLabel(props.extensionVersion))
 const latestVersionLabel = computed(() => formatVersionLabel(props.updateInfo?.latestVersion || ''))
@@ -215,6 +281,10 @@ async function handleManualConnect() {
 onMounted(() => {
   void runScan()
 })
+
+onBeforeUnmount(() => {
+  clearCopiedTipTimer()
+})
 </script>
 
 <template>
@@ -232,6 +302,18 @@ onMounted(() => {
         <div class="ext-version-meta">
           <span class="ext-version-label">{{ t('extensionVersionLabel') }}</span>
           <span v-if="installedVersionLabel" class="ext-version-pill tabular">{{ installedVersionLabel }}</span>
+          <button
+            type="button"
+            class="ext-reload-btn"
+            :title="t('reloadExtensionTip')"
+            :aria-label="t('reloadExtensionTip')"
+            @click="emit('reload-extension')"
+          >
+            <svg class="ext-reload-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
         </div>
       </div>
 
@@ -290,6 +372,29 @@ onMounted(() => {
       <section class="settings-section">
         <div class="section-head">
           <span class="field-label">{{ t('currentConnection') }}</span>
+          <div v-if="session" class="section-inline-links">
+            <span class="inline-link-prefix">{{ browserSetPrefix }}</span>
+            <button
+              type="button"
+              class="text-action-btn"
+              :title="t('setBrowserHomeTip', { browser: browserName, target: browserHomeLabel })"
+              @click="handleOpenBrowserSettings('home')"
+            >
+              <span>{{ browserHomeLabel }}</span>
+            </button>
+            <span class="inline-link-sep" aria-hidden="true">|</span>
+            <button
+              type="button"
+              class="text-action-btn"
+              :title="t('setBrowserHomeTip', { browser: browserName, target: browserStartupLabel })"
+              @click="handleOpenBrowserSettings('startup')"
+            >
+              <span>{{ browserStartupLabel }}</span>
+              <svg class="inline-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4.25 2.5L7.75 6L4.25 9.5" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         <div v-if="session" class="conn-card">
@@ -312,6 +417,12 @@ onMounted(() => {
         <div v-else class="empty-hint-box">
           {{ t('notConnectedStatus') }}
         </div>
+        <p v-if="settingsCopiedTip" class="copied-settings-tip" role="status">
+          <svg class="copied-tip-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+          <span>{{ settingsCopiedTip }}</span>
+        </p>
       </section>
 
       <!-- 2. 自动检测已打开的 AnGe-Panel 站点 -->
@@ -319,7 +430,10 @@ onMounted(() => {
         <div class="section-head">
           <span class="field-label">{{ t('detectedPanelsTitle') }}</span>
           <button type="button" class="text-action-btn" :disabled="scanning" @click="runScan">
-            {{ t('detectRefresh') }}
+            <span>{{ t('detectRefresh') }}</span>
+            <svg class="inline-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.25 2.5L7.75 6L4.25 9.5" />
+            </svg>
           </button>
         </div>
 
@@ -515,6 +629,41 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
+.ext-reload-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--sp-ui-radius-pill);
+  color: var(--sp-ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition:
+    background-color var(--sp-dur-fast) var(--sp-ease),
+    color var(--sp-dur-fast) var(--sp-ease),
+    transform var(--sp-dur-fast) var(--sp-ease);
+}
+
+.ext-reload-btn:hover {
+  background-color: var(--sp-subtle);
+  color: var(--sp-accent);
+}
+
+.ext-reload-btn:active {
+  transform: scale(0.92);
+}
+
+.ext-reload-svg {
+  width: 12.5px;
+  height: 12.5px;
+  display: block;
+  transition: transform 200ms var(--sp-ease);
+}
+
+.ext-reload-btn:hover .ext-reload-svg {
+  transform: rotate(45deg);
+}
+
 .update-check-btn {
   height: 26px;
   padding: 0 9px;
@@ -692,6 +841,29 @@ onMounted(() => {
   font-weight: 500;
   line-height: 1.4;
   color: var(--sp-ink-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.section-inline-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.inline-link-prefix {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--sp-ink-muted);
+}
+
+.inline-link-sep {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--sp-border-strong);
 }
 
 .sub-label {
@@ -702,9 +874,14 @@ onMounted(() => {
 }
 
 .text-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1.4;
   color: var(--sp-accent);
+  white-space: nowrap;
   transition: color var(--sp-dur-fast) var(--sp-ease), opacity var(--sp-dur-fast) var(--sp-ease);
 }
 
@@ -714,6 +891,33 @@ onMounted(() => {
 
 .text-action-btn:disabled {
   opacity: 0.5;
+}
+
+.inline-chevron {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  transition: transform var(--sp-dur-fast) var(--sp-ease);
+}
+
+.text-action-btn:hover:not(:disabled) .inline-chevron {
+  transform: translateX(1.5px);
+}
+
+.copied-settings-tip {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--sp-emerald);
+}
+
+.copied-tip-svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
 }
 
 .conn-card {

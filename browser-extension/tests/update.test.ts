@@ -24,6 +24,8 @@ describe('extension update utilities', () => {
     expect(extractExplicitExtensionVersion('extension-v1.1.0', 'ange-panel-extension.zip')).toBe('1.1.0')
     expect(extractExplicitExtensionVersion('v2.40', 'ange-panel-extension-v1.0.6.zip')).toBe('1.0.6')
     expect(extractExplicitExtensionVersion('v2.40', 'ange-panel-extension.zip')).toBe('')
+    expect(extractExplicitExtensionVersion('v2.28', 'ange-panel-extension_2.28.zip')).toBe('')
+    expect(extractExplicitExtensionVersion('v2.28', 'ange-panel-extension-v2.28.zip')).toBe('')
   })
 
   it('validates only trusted https GitHub download URLs', () => {
@@ -95,6 +97,44 @@ describe('extension update utilities', () => {
       releaseUrl: 'https://github.com/liandu2024/AnGe-Panel/releases/tag/ext-v1.0.6',
       checkedAt: 1700000000000,
       source: 'github_api',
+    })
+  })
+
+  it('ignores legacy panel releases whose extension zip carries the panel version (e.g. v2.28)', () => {
+    const picked = pickLatestExtensionRelease(
+      [
+        {
+          tag_name: 'ext-v1.0.6',
+          published_at: '2026-12-08T01:52:27Z',
+          html_url: 'https://github.com/liandu2024/AnGe-Panel/releases/tag/ext-v1.0.6',
+          assets: [
+            {
+              name: 'ange-panel-extension.zip',
+              browser_download_url: 'https://github.com/liandu2024/AnGe-Panel/releases/download/ext-v1.0.6/ange-panel-extension.zip',
+            },
+          ],
+        },
+        {
+          tag_name: 'v2.28',
+          published_at: '2026-12-06T08:12:12Z',
+          html_url: 'https://github.com/liandu2024/AnGe-Panel/releases/tag/v2.28',
+          assets: [
+            {
+              name: 'ange-panel-extension_2.28.zip',
+              browser_download_url: 'https://github.com/liandu2024/AnGe-Panel/releases/download/v2.28/ange-panel-extension_2.28.zip',
+            },
+          ],
+        },
+      ],
+      '1.0.6',
+      1700000000000,
+    )
+
+    expect(picked).toMatchObject({
+      currentVersion: '1.0.6',
+      latestVersion: '1.0.6',
+      hasUpdate: false,
+      tagName: 'ext-v1.0.6',
     })
   })
 
