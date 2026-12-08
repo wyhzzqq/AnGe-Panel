@@ -5413,13 +5413,8 @@ onUnmounted(() => {
   justify-content: center;
   border: none;
   background-color: transparent;
-  color: #18181b;
+  color: currentColor;
   flex-shrink: 0;
-}
-
-:global(.dark) .sp-account-avatar-dot {
-  background-color: transparent;
-  color: #f4f4f5;
 }
 
 .sp-account-avatar-img {
