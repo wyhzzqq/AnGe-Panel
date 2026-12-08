@@ -24,6 +24,7 @@ import { clearUpdateCache, DEFAULT_PREFERENCES, updatePreferences } from '@/shar
 import { formatVersionLabel, isDedicatedExtensionTag, normalizeVersion } from '@/shared/update'
 import { isSupportedPageUrl } from '@/shared/url'
 import HeaderBar from './components/HeaderBar.vue'
+import PendingReloadBanner from './components/PendingReloadBanner.vue'
 import QuickAddView from './components/QuickAddView.vue'
 import SyncBookmarksView from './components/SyncBookmarksView.vue'
 import AwaitConnectView from './components/AwaitConnectView.vue'
@@ -701,30 +702,12 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="popup-shell">
-    <!-- 检测到本地磁盘已覆盖新版但扩展尚未重载时的温和顶部提示条（不秒关弹窗，关闭弹窗后后台也会静默自动重载） -->
-    <div v-if="pendingDiskVersionLabel" class="disk-reload-banner" role="status">
-      <div class="disk-reload-left">
-        <svg class="disk-reload-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-          <polyline points="21 3 21 9 15 9" />
-        </svg>
-        <span class="disk-reload-text">{{ t('pendingReloadBanner', { version: pendingDiskVersionLabel }) }}</span>
-      </div>
-      <button
-        type="button"
-        class="disk-reload-btn"
-        :title="t('reloadNowTip')"
-        @click="handleReloadExtension"
-      >
-        {{ t('reloadNowBtn') }}
-      </button>
-    </div>
-
     <!-- 连接设置子页面（已连接与未连接态均可进入，支持重新配置或切换站点） -->
     <SettingsView
       v-if="viewMode === 'settings'"
       :lang="resolvedLang"
       :extension-version="extensionVersion"
+      :pending-reload-version="pendingDiskVersionLabel"
       :update-info="effectiveUpdateInfo"
       :checking-update="checkingUpdate"
       :update-feedback="updateCheckFeedback"
@@ -751,6 +734,11 @@ onBeforeUnmount(() => {
         :update-info="effectiveUpdateInfo"
         @open-settings="viewMode = 'settings'"
       />
+      <PendingReloadBanner
+        :lang="resolvedLang"
+        :version-label="pendingDiskVersionLabel"
+        @reload="handleReloadExtension"
+      />
       <AwaitConnectView
         :lang="resolvedLang"
         :last-panel-origin="lastPanelOrigin"
@@ -764,6 +752,7 @@ onBeforeUnmount(() => {
     <SyncBookmarksView
       v-else-if="viewMode === 'sync'"
       :lang="resolvedLang"
+      :pending-reload-version="pendingDiskVersionLabel"
       :initial-source="prefs.lastBookmarkSource"
       :website-groups="websiteGroups"
       :webpage-groups="webpageGroups"
@@ -774,6 +763,7 @@ onBeforeUnmount(() => {
       @open-panel="handleOpenPanel"
       @change-source="handleSourceChange"
       @execute-sync="handleExecuteSync"
+      @reload-extension="handleReloadExtension"
     />
 
     <!-- 已连接：快捷添加主界面 -->
@@ -787,6 +777,11 @@ onBeforeUnmount(() => {
         @open-settings="viewMode = 'settings'"
         @open-panel="handleOpenPanel"
         @disconnect="handleDisconnect"
+      />
+      <PendingReloadBanner
+        :lang="resolvedLang"
+        :version-label="pendingDiskVersionLabel"
+        @reload="handleReloadExtension"
       />
       <QuickAddView
         :tab="activeTab"
@@ -814,71 +809,5 @@ onBeforeUnmount(() => {
   width: 380px;
   background-color: var(--sp-surface);
   color: var(--sp-ink);
-}
-
-.disk-reload-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--sp-border);
-  background-color: var(--sp-accent-tint);
-}
-
-.disk-reload-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.disk-reload-svg {
-  width: 13.5px;
-  height: 13.5px;
-  color: var(--sp-accent);
-  flex-shrink: 0;
-}
-
-.disk-reload-text {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--sp-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.disk-reload-btn {
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--sp-ui-radius-xs);
-  border: 1px solid var(--sp-btn-primary-border);
-  background-color: var(--sp-btn-primary-bg);
-  color: var(--sp-btn-primary-text);
-  font-size: 11.5px;
-  font-weight: 500;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-  flex-shrink: 0;
-  box-shadow: var(--sp-btn-primary-shadow);
-  transition:
-    background-color var(--sp-dur-fast) var(--sp-ease),
-    border-color var(--sp-dur-fast) var(--sp-ease),
-    transform var(--sp-dur-fast) var(--sp-ease);
-}
-
-.disk-reload-btn:hover {
-  background-color: var(--sp-btn-primary-hover);
-  border-color: var(--sp-btn-primary-border-hover);
-  color: #FFFFFF;
-}
-
-.disk-reload-btn:active {
-  background-color: var(--sp-btn-primary-pressed);
-  transform: scale(0.97);
 }
 </style>

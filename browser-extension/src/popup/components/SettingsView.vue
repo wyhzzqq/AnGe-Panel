@@ -4,10 +4,12 @@ import type { DetectedPanelTab, ExtensionUpdateInfo, PanelSession, ResolvedLang 
 import { detectBrowserProfile } from '@/shared/browserInfo'
 import { translate } from '@/shared/i18n'
 import { formatVersionLabel } from '@/shared/update'
+import PendingReloadBanner from './PendingReloadBanner.vue'
 
 const props = defineProps<{
   lang: ResolvedLang
   extensionVersion: string
+  pendingReloadVersion?: string
   updateInfo: ExtensionUpdateInfo | null
   checkingUpdate: boolean
   updateFeedback: 'idle' | 'latest' | 'error'
@@ -344,8 +346,15 @@ onBeforeUnmount(() => {
       </button>
     </header>
 
+    <!-- 本地已覆盖新版待重载提示条（位于顶栏下方） -->
+    <PendingReloadBanner
+      :lang="lang"
+      :version-label="pendingReloadVersion || ''"
+      @reload="emit('reload-extension')"
+    />
+
     <!-- 发现新版本提示条（打开弹窗后台自动检查或手动点击检查后按需展示） -->
-    <div v-if="hasUpdate" class="update-banner" role="status">
+    <div v-if="!pendingReloadVersion && hasUpdate" class="update-banner" role="status">
       <div class="update-banner-left">
         <svg class="update-banner-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9.5" />

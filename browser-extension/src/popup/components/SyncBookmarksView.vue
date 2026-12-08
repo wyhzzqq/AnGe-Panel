@@ -18,9 +18,11 @@ import {
   extractSyncDedupKey,
   formatCompactUrlDisplay,
 } from '@/shared/url'
+import PendingReloadBanner from './PendingReloadBanner.vue'
 
 const props = defineProps<{
   lang: ResolvedLang
+  pendingReloadVersion?: string
   initialSource: BookmarkSourceKey
   websiteGroups: PanelGroupWithItems[]
   webpageGroups: PanelGroupWithItems[]
@@ -33,6 +35,7 @@ const emit = defineEmits<{
   (e: 'back'): void
   (e: 'open-panel'): void
   (e: 'change-source', source: BookmarkSourceKey): void
+  (e: 'reload-extension'): void
   (e: 'execute-sync', payload: {
     targetType: GroupType
     dedupMode: SyncDedupMode
@@ -417,6 +420,12 @@ onBeforeUnmount(() => {
         </svg>
       </button>
     </header>
+
+    <PendingReloadBanner
+      :lang="lang"
+      :version-label="pendingReloadVersion || ''"
+      @reload="emit('reload-extension')"
+    />
 
     <!-- 同步完成结果态 -->
     <section v-if="syncResult" class="result-pane">
