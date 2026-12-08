@@ -8,7 +8,7 @@ import {
   updatePreferences,
 } from '@/shared/storage'
 import { resolveLang } from '@/shared/i18n'
-import { isSupportedPageUrl } from '@/shared/url'
+import { isSupportedPageUrl, normalizePanelOriginInput } from '@/shared/url'
 import {
   fetchUserPanelRadius,
   loginPanelInstance,
@@ -245,6 +245,110 @@ export async function handleSessionLogout(origin: string): Promise<void> {
   }
 }
 
+interface TabProbeResponse {
+  found?: boolean
+  origin?: string
+  token?: string
+  username?: string
+  role?: number
+  theme?: string
+  language?: string
+  globalRadiusEnabled?: boolean
+  globalRadiusPx?: number
+}
+
+function isLikelyPanelTabForInject(tab: chrome.tabs.Tab, knownOrigins: ReadonlySet<string>): boolean {
+  if (!tab.url || !isSupportedPageUrl(tab.url))
+    return false
+  if (tab.active)
+    return true
+  const title = (tab.title || '').toLowerCase()
+  if (title.includes('ange-panel') || title.includes('sun-panel'))
+    return true
+  try {
+    const parsed = new URL(tab.url)
+    if (knownOrigins.has(parsed.origin))
+      return true
+    const host = parsed.hostname.toLowerCase()
+    if (host === 'localhost' || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || Boolean(parsed.port))
+      return true
+  }
+  catch {
+    return false
+  }
+  return false
+}
+
+async function tryInjectBridgeScript(tabId: number): Promise<boolean> {
+  if (!chrome.scripting?.executeScript)
+    return false
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['bridge.content.js'],
+    })
+    return true
+  }
+  catch {
+    return false
+  }
+}
+
+async function probeTabWithAutoInject(tabId: number, allowInject: boolean): Promise<TabProbeResponse | undefined> {
+  try {
+    return (await chrome.tabs.sendMessage(tabId, { type: 'ANGE_SW_PROBE' })) as TabProbeResponse | undefined
+  }
+  catch {
+    if (!allowInject)
+      return undefined
+    const injected = await tryInjectBridgeScript(tabId)
+    if (!injected)
+      return undefined
+    await new Promise(resolve => setTimeout(resolve, 40))
+    try {
+      return (await chrome.tabs.sendMessage(tabId, { type: 'ANGE_SW_PROBE' })) as TabProbeResponse | undefined
+    }
+    catch {
+      return undefined
+    }
+  }
+}
+
+/**
+ * 扩展安装/更新/重载后，自动为已打开的面板标签页热补注入桥接脚本，避免旧标签页断联必须手动刷新网页。
+ */
+export async function reinjectOpenPanelTabs(): Promise<void> {
+  if (!chrome.scripting?.executeScript)
+    return
+  let tabs: chrome.tabs.Tab[] = []
+  try {
+    tabs = await chrome.tabs.query({})
+  }
+  catch {
+    return
+  }
+  const [session, lastOrigin] = await Promise.all([getSession(), getLastPanelOrigin()])
+  const knownOrigins = new Set<string>()
+  if (session?.origin)
+    knownOrigins.add(session.origin.replace(/\/+$/, ''))
+  if (lastOrigin)
+    knownOrigins.add(lastOrigin.replace(/\/+$/, ''))
+
+  const targets = tabs.filter(t => typeof t.id === 'number' && isLikelyPanelTabForInject(t, knownOrigins)).slice(0, 12)
+  await Promise.all(
+    targets.map(async (tab) => {
+      if (typeof tab.id !== 'number')
+        return
+      try {
+        await chrome.tabs.sendMessage(tab.id, { type: 'ANGE_SW_PROBE' })
+      }
+      catch {
+        await tryInjectBridgeScript(tab.id)
+      }
+    }),
+  )
+}
+
 export async function probeOpenTabsForPanel(): Promise<PanelSession | null> {
   const existing = await getSession()
   if (existing)
@@ -259,39 +363,35 @@ export async function probeOpenTabsForPanel(): Promise<PanelSession | null> {
   }
 
   const lastOrigin = await getLastPanelOrigin()
+  const knownOrigins = new Set<string>()
+  if (lastOrigin)
+    knownOrigins.add(lastOrigin.replace(/\/+$/, ''))
+
   const candidates = tabs
     .filter(t => typeof t.id === 'number' && isSupportedPageUrl(t.url))
     .sort((a, b) => {
       const score = (tab: chrome.tabs.Tab) => {
         let s = 0
+        if (tab.active)
+          s += 20
         if (lastOrigin && tab.url?.startsWith(lastOrigin))
           s += 10
         if ((tab.title || '').toLowerCase().includes('ange-panel'))
           s += 5
-        if (tab.active)
-          s += 1
         return s
       }
       return score(b) - score(a)
     })
 
+  let injectBudget = 12
   for (const tab of candidates) {
     if (typeof tab.id !== 'number')
       continue
+    const shouldInject = injectBudget > 0 && isLikelyPanelTabForInject(tab, knownOrigins)
+    if (shouldInject)
+      injectBudget -= 1
     try {
-      const resp = (await chrome.tabs.sendMessage(tab.id, { type: 'ANGE_SW_PROBE' })) as
-        | {
-          found?: boolean
-          origin?: string
-          token?: string
-          username?: string
-          role?: number
-          theme?: string
-          language?: string
-          globalRadiusEnabled?: boolean
-          globalRadiusPx?: number
-        }
-        | undefined
+      const resp = await probeTabWithAutoInject(tab.id, shouldInject)
       if (resp?.found && resp.origin && resp.token) {
         const paired = await handlePairCandidate({
           origin: resp.origin,
@@ -396,16 +496,8 @@ export async function connectManualPanel(params: {
   vcode?: string
   lang: ResolvedLang
 }): Promise<PanelSession> {
-  const raw = (params.origin || '').trim()
-  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
-  let cleanOrigin = ''
-  try {
-    const parsed = new URL(withScheme)
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
-      throw new Error('invalid')
-    cleanOrigin = parsed.origin
-  }
-  catch {
+  const cleanOrigin = normalizePanelOriginInput(params.origin)
+  if (!cleanOrigin) {
     throw new PanelApiError('business', 'Invalid panel URL')
   }
 

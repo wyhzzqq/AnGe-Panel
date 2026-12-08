@@ -27,6 +27,7 @@ import {
 } from '@/shared/url'
 import { isTrustedExtensionDownloadUrl, normalizeVersion } from '@/shared/update'
 import { isAllowedBrowserSettingsUrl } from '@/shared/browserInfo'
+import { resolveEffectiveNewTabUrl, shouldRedirectCreatedTab } from '@/shared/newTab'
 import {
   POPUP_LIFECYCLE_PORT,
   shouldAutoReloadOnPopupClose,
@@ -47,6 +48,7 @@ import {
   listOpenPanelTabs,
   notifyPanelTabsDataUpdated,
   probeOpenTabsForPanel,
+  reinjectOpenPanelTabs,
   syncPanelRadiusFromServer,
   syncPanelSettingsFromOpenTab,
   syncPanelSettingsToPreferences,
@@ -205,12 +207,42 @@ async function handleContextMenuQuickSave(
 chrome.runtime.onInstalled.addListener(() => {
   void clearAutoReloadedVersion().catch(() => {})
   void rebuildContextMenus()
-  void probeOpenTabsForPanel()
+  void reinjectOpenPanelTabs().finally(() => {
+    void probeOpenTabsForPanel()
+  })
 })
 
 chrome.runtime.onStartup.addListener(() => {
   void rebuildContextMenus()
   void probeOpenTabsForPanel()
+})
+
+// 方案 A：动态监听新建空白页签，开启「新建页签打开」时原地跳转至当前面板或用户指定页面
+chrome.tabs.onCreated.addListener((tab) => {
+  if (!shouldRedirectCreatedTab(tab) || typeof tab.id !== 'number')
+    return
+  const tabId = tab.id
+  void (async () => {
+    try {
+      const [prefs, session, lastPanelOrigin] = await Promise.all([
+        getPreferences(),
+        getSession(),
+        getLastPanelOrigin(),
+      ])
+      const targetUrl = resolveEffectiveNewTabUrl({
+        enabled: prefs.newTabEnabled,
+        customUrl: prefs.newTabUrl,
+        sessionOrigin: session?.origin || '',
+        lastPanelOrigin,
+      })
+      if (!targetUrl)
+        return
+      await chrome.tabs.update(tabId, { url: targetUrl })
+    }
+    catch {
+      // 忽略标签页已关闭等瞬态异常
+    }
+  })()
 })
 
 chrome.runtime.onConnect.addListener((port) => {

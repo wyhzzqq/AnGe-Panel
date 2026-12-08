@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type {
   ActiveTabSnapshot,
   BookmarkSourceKey,
-  DetectedPanelTab,
   ExtensionPreferences,
   ExtensionUpdateInfo,
   GroupType,
@@ -551,11 +550,13 @@ async function handleDisconnect() {
     viewMode.value = 'quick-add'
 }
 
-async function handleScanOpenPanels(): Promise<DetectedPanelTab[]> {
-  const res = await sendRuntime<{ ok: boolean; candidates?: DetectedPanelTab[] }>({
-    type: 'LIST_OPEN_PANEL_TABS',
-  })
-  return res?.ok && Array.isArray(res.candidates) ? res.candidates : []
+async function handleUpdateNewTab(payload: { newTabEnabled?: boolean; newTabUrl?: string }) {
+  const patch: Partial<ExtensionPreferences> = {}
+  if (typeof payload.newTabEnabled === 'boolean')
+    patch.newTabEnabled = payload.newTabEnabled
+  if (typeof payload.newTabUrl === 'string')
+    patch.newTabUrl = payload.newTabUrl
+  prefs.value = await updatePreferences(patch)
 }
 
 async function applyConnectedSession(nextSession: PanelSession, nextPrefs?: ExtensionPreferences, nextOrigin?: string) {
@@ -576,31 +577,6 @@ async function applyConnectedSession(nextSession: PanelSession, nextPrefs?: Exte
     refreshPanelAppearance(),
   ])
   groupsReady.value = true
-}
-
-async function handleSwitchDetectedPanel(candidate: DetectedPanelTab): Promise<{ ok: boolean; error?: string }> {
-  const res = await sendRuntime<{
-    ok: boolean
-    session?: PanelSession
-    lastPanelOrigin?: string
-    preferences?: ExtensionPreferences
-    error?: string
-  }>({
-    type: 'SWITCH_TO_DETECTED_PANEL',
-    origin: candidate.origin,
-    token: candidate.token,
-    username: candidate.username,
-    role: candidate.role,
-    theme: candidate.theme,
-    language: candidate.language,
-    globalRadiusEnabled: candidate.globalRadiusEnabled,
-    globalRadiusPx: candidate.globalRadiusPx,
-  })
-  if (!res?.ok || !res.session) {
-    return { ok: false, error: res?.error }
-  }
-  await applyConnectedSession(res.session, res.preferences, res.lastPanelOrigin)
-  return { ok: true }
 }
 
 async function handleConnectManualPanel(payload: {
@@ -713,8 +689,8 @@ onBeforeUnmount(() => {
       :update-feedback="updateCheckFeedback"
       :session="session"
       :last-panel-origin="lastPanelOrigin"
-      :scan-tabs="handleScanOpenPanels"
-      :switch-detected="handleSwitchDetectedPanel"
+      :new-tab-enabled="prefs.newTabEnabled"
+      :new-tab-url="prefs.newTabUrl"
       :connect-manual="handleConnectManualPanel"
       @back="viewMode = 'quick-add'"
       @open-panel="handleOpenPanel"
@@ -723,6 +699,7 @@ onBeforeUnmount(() => {
       @download-update="handleDownloadUpdate"
       @reload-extension="handleReloadExtension"
       @open-browser-settings="handleOpenBrowserSettings"
+      @update-new-tab="handleUpdateNewTab"
     />
 
     <!-- 未连接等待自动配对态 -->

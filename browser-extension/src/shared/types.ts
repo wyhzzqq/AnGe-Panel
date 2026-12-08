@@ -48,6 +48,10 @@ export interface ExtensionPreferences {
   lastWebsiteGroupId: number | null
   lastWebpageGroupId: number | null
   lastBookmarkSource: BookmarkSourceKey
+  /** 是否开启「新建页签打开」自定义默认页 */
+  newTabEnabled: boolean
+  /** 新建页签自定义目标地址；为空字符串时默认跟随当前连接的面板地址 */
+  newTabUrl: string
 }
 
 /** 与后端 models/datatype/itemIcon.go ItemIconIconInfo 保持 1:1 字段对齐 */

@@ -277,6 +277,43 @@ export function formatCompactUrlDisplay(rawUrl?: string): string {
   }
 }
 
+/**
+ * 规范化手动输入的面板站点地址为标准 origin：
+ * - 省略协议时，对 localhost 与 IPv4 局域网地址默认补 http://（避免 192.168.3.12:3005 被误拼为 https://）
+ * - 公网域名省略协议时默认补 https://
+ * - 严格拒绝非 http/https 协议及非法主机名
+ */
+export function normalizePanelOriginInput(rawUrl?: string): string {
+  const trimmed = (rawUrl || '').trim()
+  if (!trimmed || /\s/.test(trimmed))
+    return ''
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) && !/^https?:\/\//i.test(trimmed))
+    return ''
+  if (/^(?:javascript|data|vbscript|about|mailto|tel|blob):/i.test(trimmed))
+    return ''
+
+  let withScheme = trimmed
+  if (!/^https?:\/\//i.test(trimmed)) {
+    const isLocalOrIp = /^(?:localhost(?::\d+)?(?:\/|$)|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:\/|$))/i.test(trimmed)
+    withScheme = `${isLocalOrIp ? 'http' : 'https'}://${trimmed}`
+  }
+
+  try {
+    const parsed = new URL(withScheme)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+      return ''
+    const host = parsed.hostname.toLowerCase()
+    if (!host)
+      return ''
+    if (!(host === 'localhost' || host.includes('.') || host.includes(':')))
+      return ''
+    return parsed.origin
+  }
+  catch {
+    return ''
+  }
+}
+
 export type BrowserBrand = 'edge' | 'chrome' | 'generic'
 
 /**

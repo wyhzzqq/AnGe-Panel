@@ -9,6 +9,7 @@ import {
   formatCompactUrlDisplay,
   formatUrlToRoot,
   isSupportedPageUrl,
+  normalizePanelOriginInput,
   normalizeUrlForExactMatch,
 } from '@/shared/url'
 
@@ -77,5 +78,15 @@ describe('url utilities (AnGe-Panel parity)', () => {
     expect(detectBrowserBrand('Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36 OPR/114.0.0.0', [])).toBe('generic')
     expect(detectBrowserBrand('', [{ brand: 'Microsoft Edge' }])).toBe('edge')
     expect(detectBrowserBrand('', [{ brand: 'Google Chrome' }])).toBe('chrome')
+  })
+
+  it('normalizes manual panel origin input with http fallback for LAN IP and localhost', () => {
+    expect(normalizePanelOriginInput('192.168.3.12:3005')).toBe('http://192.168.3.12:3005')
+    expect(normalizePanelOriginInput('http://192.168.3.12:3005/#/home')).toBe('http://192.168.3.12:3005')
+    expect(normalizePanelOriginInput('localhost:3005')).toBe('http://localhost:3005')
+    expect(normalizePanelOriginInput('ange.ok1248.cn:4433')).toBe('https://ange.ok1248.cn:4433')
+    expect(normalizePanelOriginInput('https://ange.ok1248.cn:4433/path')).toBe('https://ange.ok1248.cn:4433')
+    expect(normalizePanelOriginInput('chrome://settings')).toBe('')
+    expect(normalizePanelOriginInput('javascript:alert(1)')).toBe('')
   })
 })

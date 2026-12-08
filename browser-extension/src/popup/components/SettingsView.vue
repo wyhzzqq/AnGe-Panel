@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { DetectedPanelTab, ExtensionUpdateInfo, PanelSession, ResolvedLang } from '@/shared/types'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import type { ExtensionUpdateInfo, PanelSession, ResolvedLang } from '@/shared/types'
 import { detectBrowserProfile } from '@/shared/browserInfo'
 import { translate } from '@/shared/i18n'
+import { normalizeNewTabTargetUrl } from '@/shared/newTab'
 import { formatVersionLabel } from '@/shared/update'
+import { normalizePanelOriginInput } from '@/shared/url'
 import PendingReloadBanner from './PendingReloadBanner.vue'
 
 const props = defineProps<{
@@ -15,8 +17,8 @@ const props = defineProps<{
   updateFeedback: 'idle' | 'latest' | 'error'
   session: PanelSession | null
   lastPanelOrigin: string
-  scanTabs: () => Promise<DetectedPanelTab[]>
-  switchDetected: (candidate: DetectedPanelTab) => Promise<{ ok: boolean; error?: string }>
+  newTabEnabled: boolean
+  newTabUrl: string
   connectManual: (payload: {
     origin: string
     username: string
@@ -34,6 +36,7 @@ const emit = defineEmits<{
   (e: 'download-update'): void
   (e: 'reload-extension'): void
   (e: 'open-browser-settings', payload: { url: string; fallbackUrl?: string }): void
+  (e: 'update-new-tab', payload: { newTabEnabled?: boolean; newTabUrl?: string }): void
 }>()
 
 const t = (key: Parameters<typeof translate>[1], params?: Record<string, string | number>) =>
@@ -115,9 +118,111 @@ const checkUpdateButtonText = computed(() => {
   return t('checkUpdateBtn')
 })
 
-const scanning = ref(false)
-const detectedTabs = ref<DetectedPanelTab[]>([])
-const switchingKey = ref('')
+const defaultNewTabUrl = computed(() =>
+  normalizeNewTabTargetUrl(props.session?.origin || props.lastPanelOrigin || ''),
+)
+const newTabUrlInput = ref(props.newTabUrl || defaultNewTabUrl.value)
+const newTabUrlError = ref('')
+let newTabSaveTimer: number | null = null
+
+function clearNewTabSaveTimer() {
+  if (newTabSaveTimer !== null) {
+    window.clearTimeout(newTabSaveTimer)
+    newTabSaveTimer = null
+  }
+}
+
+watch(
+  () => [props.newTabUrl, defaultNewTabUrl.value] as const,
+  ([savedUrl, fallbackUrl]) => {
+    const nextDisplay = savedUrl || fallbackUrl
+    if (newTabUrlInput.value !== nextDisplay) {
+      newTabUrlInput.value = nextDisplay
+      newTabUrlError.value = ''
+    }
+  },
+)
+
+function persistNewTabUrl(strict: boolean): boolean {
+  clearNewTabSaveTimer()
+  const raw = newTabUrlInput.value.trim()
+  if (!raw) {
+    newTabUrlError.value = ''
+    if (strict) {
+      newTabUrlInput.value = defaultNewTabUrl.value
+    }
+    emit('update-new-tab', { newTabUrl: '' })
+    return Boolean(defaultNewTabUrl.value)
+  }
+
+  const normalized = normalizeNewTabTargetUrl(raw)
+  if (!normalized) {
+    if (strict)
+      newTabUrlError.value = t('errInvalidNewTabUrl')
+    return false
+  }
+
+  newTabUrlError.value = ''
+  if (strict) {
+    newTabUrlInput.value = normalized
+  }
+  const storedValue = defaultNewTabUrl.value && normalized === defaultNewTabUrl.value ? '' : normalized
+  emit('update-new-tab', { newTabUrl: storedValue })
+  return true
+}
+
+function handleNewTabUrlInput() {
+  newTabUrlError.value = ''
+  clearNewTabSaveTimer()
+  newTabSaveTimer = window.setTimeout(() => {
+    newTabSaveTimer = null
+    persistNewTabUrl(false)
+  }, 350)
+}
+
+function commitNewTabUrl() {
+  persistNewTabUrl(true)
+}
+
+function handleToggleNewTab() {
+  clearNewTabSaveTimer()
+  if (props.newTabEnabled) {
+    emit('update-new-tab', { newTabEnabled: false })
+    return
+  }
+
+  const raw = newTabUrlInput.value.trim()
+  if (!raw) {
+    if (!defaultNewTabUrl.value) {
+      newTabUrlError.value = t('errInvalidNewTabUrl')
+      return
+    }
+    newTabUrlError.value = ''
+    newTabUrlInput.value = defaultNewTabUrl.value
+    emit('update-new-tab', { newTabEnabled: true, newTabUrl: '' })
+    return
+  }
+
+  const normalized = normalizeNewTabTargetUrl(raw)
+  if (!normalized) {
+    newTabUrlError.value = t('errInvalidNewTabUrl')
+    return
+  }
+
+  newTabUrlError.value = ''
+  newTabUrlInput.value = normalized
+  const storedValue = defaultNewTabUrl.value && normalized === defaultNewTabUrl.value ? '' : normalized
+  emit('update-new-tab', { newTabEnabled: true, newTabUrl: storedValue })
+}
+
+function handleResetDefaultNewTab() {
+  if (!defaultNewTabUrl.value)
+    return
+  clearNewTabSaveTimer()
+  newTabUrlError.value = ''
+  newTabUrlInput.value = defaultNewTabUrl.value
+  emit('update-new-tab', { newTabUrl: '' })
+}
 
 const panelUrl = ref(props.session?.origin || props.lastPanelOrigin || '')
 const username = ref('')
@@ -130,18 +235,7 @@ const connecting = ref(false)
 const formError = ref('')
 const invalidField = ref<'' | 'url' | 'credentials' | 'captcha'>('')
 
-const normalizedOriginForCaptcha = computed(() => {
-  const raw = panelUrl.value.trim()
-  if (!raw)
-    return ''
-  try {
-    const u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`)
-    return u.origin
-  }
-  catch {
-    return ''
-  }
-})
+const normalizedOriginForCaptcha = computed(() => normalizePanelOriginInput(panelUrl.value))
 
 const captchaImgSrc = computed(() => {
   if (!verificationId.value || !normalizedOriginForCaptcha.value)
@@ -158,39 +252,6 @@ watch(
   },
 )
 
-function isSameAsCurrent(tab: DetectedPanelTab): boolean {
-  if (!props.session)
-    return false
-  return props.session.origin === tab.origin && props.session.token === tab.token
-}
-
-async function runScan() {
-  scanning.value = true
-  try {
-    detectedTabs.value = await props.scanTabs()
-  }
-  finally {
-    scanning.value = false
-  }
-}
-
-async function handleSwitchCandidate(tab: DetectedPanelTab) {
-  if (switchingKey.value || isSameAsCurrent(tab))
-    return
-  const key = `${tab.origin}|${tab.token}`
-  switchingKey.value = key
-  formError.value = ''
-  try {
-    const res = await props.switchDetected(tab)
-    if (!res.ok) {
-      formError.value = res.error || t('errUnknown')
-    }
-  }
-  finally {
-    switchingKey.value = ''
-  }
-}
-
 function refreshCaptcha() {
   captchaNonce.value += 1
 }
@@ -205,15 +266,8 @@ async function handleManualConnect() {
     return
   clearFormError()
 
-  const rawUrl = panelUrl.value.trim()
-  let parsedOrigin = ''
-  try {
-    const u = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`)
-    if (u.protocol !== 'http:' && u.protocol !== 'https:')
-      throw new Error('invalid')
-    parsedOrigin = u.origin
-  }
-  catch {
+  const parsedOrigin = normalizePanelOriginInput(panelUrl.value)
+  if (!parsedOrigin) {
     invalidField.value = 'url'
     formError.value = t('errInvalidPanelUrl')
     return
@@ -280,12 +334,9 @@ async function handleManualConnect() {
   }
 }
 
-onMounted(() => {
-  void runScan()
-})
-
 onBeforeUnmount(() => {
   clearCopiedTipTimer()
+  clearNewTabSaveTimer()
 })
 </script>
 
@@ -434,42 +485,52 @@ onBeforeUnmount(() => {
         </p>
       </section>
 
-      <!-- 2. 自动检测已打开的 AnGe-Panel 站点 -->
+      <!-- 2. 新建页签打开（左侧标题 + 开关，右侧「恢复默认 >」，下方默认带出面板地址的可编辑文本框） -->
       <section class="settings-section">
         <div class="section-head">
-          <span class="field-label">{{ t('detectedPanelsTitle') }}</span>
-          <button type="button" class="text-action-btn" :disabled="scanning" @click="runScan">
-            <span>{{ t('detectRefresh') }}</span>
+          <div class="section-head-left">
+            <label class="field-label" for="settings-newtab-url">{{ t('newTabOpenLabel') }}</label>
+            <button
+              type="button"
+              role="switch"
+              class="sp-switch"
+              :class="{ 'is-checked': newTabEnabled }"
+              :aria-checked="newTabEnabled"
+              :aria-label="t('newTabOpenLabel')"
+              @click="handleToggleNewTab"
+            >
+              <span class="sp-switch-thumb" />
+            </button>
+          </div>
+          <button
+            type="button"
+            class="text-action-btn"
+            :disabled="!defaultNewTabUrl"
+            :title="t('resetDefaultNewTabTip')"
+            @click="handleResetDefaultNewTab"
+          >
+            <span>{{ t('resetDefaultBtn') }}</span>
             <svg class="inline-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4.25 2.5L7.75 6L4.25 9.5" />
             </svg>
           </button>
         </div>
 
-        <div v-if="scanning" class="empty-hint-box">
-          {{ t('detectingPanels') }}
-        </div>
-        <div v-else-if="detectedTabs.length === 0" class="empty-hint-box">
-          {{ t('noDetectedPanels') }}
-        </div>
-        <div v-else class="detected-list">
-          <div v-for="item in detectedTabs" :key="`${item.origin}|${item.token}`" class="detected-row">
-            <div class="detected-meta">
-              <div class="detected-origin tabular" :title="item.origin">{{ item.origin }}</div>
-              <div v-if="item.username" class="detected-user">{{ item.username }}</div>
-            </div>
-            <span v-if="isSameAsCurrent(item)" class="active-pill">{{ t('currentBadge') }}</span>
-            <button
-              v-else
-              type="button"
-              class="mini-btn is-accent"
-              :disabled="Boolean(switchingKey)"
-              @click="handleSwitchCandidate(item)"
-            >
-              {{ t('switchToPanel') }}
-            </button>
-          </div>
-        </div>
+        <input
+          id="settings-newtab-url"
+          v-model="newTabUrlInput"
+          type="text"
+          inputmode="url"
+          class="field-input"
+          :class="{ 'is-error': Boolean(newTabUrlError), 'is-muted-input': !newTabEnabled }"
+          :placeholder="defaultNewTabUrl || t('panelUrlPlaceholder')"
+          autocomplete="url"
+          spellcheck="false"
+          @input="handleNewTabUrlInput"
+          @blur="commitNewTabUrl"
+          @keydown.enter.prevent="commitNewTabUrl"
+        />
+        <p v-if="newTabUrlError" class="inline-error-text" role="alert">{{ newTabUrlError }}</p>
       </section>
 
       <!-- 3. 手动配置 / 切换 AnGe-Panel 站点 -->
@@ -479,7 +540,8 @@ onBeforeUnmount(() => {
           <input
             id="settings-panel-url"
             v-model="panelUrl"
-            type="url"
+            type="text"
+            inputmode="url"
             class="field-input"
             :class="{ 'is-error': invalidField === 'url' }"
             :placeholder="t('panelUrlPlaceholder')"
@@ -1034,58 +1096,63 @@ onBeforeUnmount(() => {
   color: var(--sp-ink-muted);
 }
 
-.detected-list {
-  border-radius: var(--sp-ui-radius-sm);
-  border: 1px solid var(--sp-border);
-  background-color: var(--sp-subtle);
-  overflow: hidden;
-}
-
-.detected-row {
-  display: flex;
+.section-head-left {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
-}
-
-.detected-row + .detected-row {
-  border-top: 1px solid var(--sp-border);
-}
-
-.detected-meta {
+  gap: 8px;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
 }
 
-.detected-origin {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--sp-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.detected-user {
-  font-size: 11px;
-  color: var(--sp-ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.active-pill {
-  padding: 2px 8px;
-  border-radius: var(--sp-ui-radius-xs);
-  background-color: var(--sp-accent-tint);
-  color: var(--sp-accent);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
+.sp-switch {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 9999px;
+  background-color: var(--sp-border-strong);
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
+  transition: background-color var(--sp-dur-fast) var(--sp-ease);
+}
+
+.sp-switch.is-checked {
+  background-color: var(--sp-accent);
+}
+
+.sp-switch:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--sp-focus-ring);
+}
+
+.sp-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+  transform: translateX(0);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.sp-switch.is-checked .sp-switch-thumb {
+  transform: translateX(16px);
+}
+
+.field-input.is-muted-input {
+  opacity: 0.72;
+}
+
+.field-input.is-muted-input:hover,
+.field-input.is-muted-input:focus {
+  opacity: 1;
+}
+
+.inline-error-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--sp-crimson);
 }
 
 .manual-form {

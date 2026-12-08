@@ -124,9 +124,15 @@ function isExtensionContextValid(): boolean {
   }
 }
 
+const CONTENT_BRIDGE_GUARD = '__ANGE_PANEL_CONTENT_BRIDGE_ACTIVE__'
+
 function initBridge(): void {
   if (!isCandidateAnGePanelPage() || !isExtensionContextValid())
     return
+  const win = window as unknown as Record<string, unknown>
+  if (win[CONTENT_BRIDGE_GUARD])
+    return
+  win[CONTENT_BRIDGE_GUARD] = true
 
   let tornDown = false
 
@@ -143,6 +149,7 @@ function initBridge(): void {
     if (tornDown)
       return
     tornDown = true
+    delete win[CONTENT_BRIDGE_GUARD]
     window.removeEventListener('message', handleWindowMessage)
   }
 

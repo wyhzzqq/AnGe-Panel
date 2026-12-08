@@ -21,6 +21,8 @@ export const DEFAULT_PREFERENCES: ExtensionPreferences = {
   lastWebsiteGroupId: null,
   lastWebpageGroupId: null,
   lastBookmarkSource: 'bookmarks-bar',
+  newTabEnabled: false,
+  newTabUrl: '',
 }
 
 export async function getSession(): Promise<PanelSession | null> {
