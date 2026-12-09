@@ -1673,7 +1673,7 @@ async function handleMoveItemToGroup(item: Panel.ItemInfo, targetGroupId: number
 
 function handleRightMenuSelect(key: string | number) {
   if (rightMenuDescEditing.value) {
-    void commitInlineRightMenuDesc()
+    cancelInlineRightMenuDesc()
     return
   }
   dropdownShow.value = false
@@ -1861,7 +1861,7 @@ function onClickoutside() {
     return
   }
   if (rightMenuDescEditing.value) {
-    void commitInlineRightMenuDesc()
+    cancelInlineRightMenuDesc()
     return
   }
   if (dropdownShow.value) {
@@ -2153,19 +2153,30 @@ function isTargetInsideRightMenuDescSaveBtn(target: EventTarget | null): boolean
   return Boolean(target instanceof Element && target.closest('.sp-menu-desc-action-btn.is-save'))
 }
 
-function isRightMenuDescInputEmpty(): boolean {
+function getNormalizedRightMenuDescDraft(): string {
   const raw = rightMenuDescInputEl ? rightMenuDescInputEl.value : rightMenuDescDraft
-  return raw.trim().length === 0
+  return raw.replace(/\r\n/g, '\n').trim().slice(0, 50)
+}
+
+function getNormalizedRightMenuOriginalDesc(): string {
+  return (currentRightSelectItem.value?.description || '').replace(/\r\n/g, '\n').trim()
+}
+
+function hasRightMenuDescChanged(): boolean {
+  return getNormalizedRightMenuDescDraft() !== getNormalizedRightMenuOriginalDesc()
 }
 
 function syncRightMenuDescSaveButtonState() {
   const btn = rightMenuDescSaveBtnEl
   if (!btn)
     return
-  const empty = isRightMenuDescInputEmpty()
-  btn.classList.toggle('is-disabled', empty)
-  btn.setAttribute('aria-disabled', empty ? 'true' : 'false')
-  if (empty) {
+  const draft = getNormalizedRightMenuDescDraft()
+  const disabled = draft === getNormalizedRightMenuOriginalDesc()
+  const emptyDraft = draft.length === 0
+  btn.classList.toggle('is-disabled', disabled)
+  btn.classList.toggle('is-empty-draft', emptyDraft)
+  btn.setAttribute('aria-disabled', disabled ? 'true' : 'false')
+  if (disabled) {
     btn.removeAttribute('title')
     btn.removeAttribute('data-sp-tip')
   }
@@ -2201,6 +2212,14 @@ function commitRightMenuDescFromPointer(explicitSave = false) {
   void commitInlineRightMenuDesc(explicitSave)
 }
 
+function cancelRightMenuDescFromPointer() {
+  rightMenuDescPendingExplicitSave = false
+  const inputEl = rightMenuDescInputEl
+  cancelInlineRightMenuDesc()
+  if (inputEl && document.activeElement === inputEl)
+    inputEl.blur()
+}
+
 function handleWindowDescEditMouseDownCapture(e: MouseEvent) {
   if (!rightMenuDescEditing.value) {
     if (
@@ -2217,7 +2236,8 @@ function handleWindowDescEditMouseDownCapture(e: MouseEvent) {
 
   const insideEditor = isTargetInsideRightMenuDescEditor(e.target)
   const insideSaveBtn = isTargetInsideRightMenuDescSaveBtn(e.target)
-  // 输入框内左键保留光标定位与拖选文本；未填写内容时点击置灰保存按钮不触发任何操作
+  // 输入框内左键保留光标定位与拖选文本；未填写内容时点击置灰保存按钮不触发任何操作；
+  // 左键点击有效保存按钮触发保存，其余区域左右键点击均取消编辑不保存
   if (e.button === 0 && insideEditor && !insideSaveBtn) {
     isSelectingInRightMenuDesc = true
     return
@@ -2227,7 +2247,7 @@ function handleWindowDescEditMouseDownCapture(e: MouseEvent) {
   e.stopPropagation()
   e.stopImmediatePropagation()
 
-  if (e.button === 0 && insideSaveBtn && isRightMenuDescInputEmpty())
+  if (e.button === 0 && insideSaveBtn && !hasRightMenuDescChanged())
     return
 
   if (e.button === 0 || e.button === 2) {
@@ -2240,7 +2260,10 @@ function handleWindowDescEditMouseDownCapture(e: MouseEvent) {
     if (e.button === 2)
       suppressDescEditContextMenuUntil = Math.max(suppressDescEditContextMenuUntil, now + 800)
     syncRightMenuDescEditingBodyClass()
-    commitRightMenuDescFromPointer(insideSaveBtn)
+    if (e.button === 0 && insideSaveBtn)
+      commitRightMenuDescFromPointer(true)
+    else
+      cancelRightMenuDescFromPointer()
   }
 }
 
@@ -2306,7 +2329,7 @@ function handleWindowDescEditContextMenuCapture(e: MouseEvent) {
     const now = Date.now()
     suppressDescEditTailUntil = Math.max(suppressDescEditTailUntil, now + 300)
     suppressDescEditOutsideCloseUntil = Math.max(suppressDescEditOutsideCloseUntil, now + 300)
-    commitRightMenuDescFromPointer()
+    cancelRightMenuDescFromPointer()
     return
   }
 
@@ -2330,12 +2353,15 @@ function handleWindowDescEditTouchStartCapture(e: TouchEvent) {
     e.preventDefault()
   e.stopPropagation()
   e.stopImmediatePropagation()
-  if (insideSaveBtn && isRightMenuDescInputEmpty())
+  if (insideSaveBtn && !hasRightMenuDescChanged())
     return
   const now = Date.now()
   suppressDescEditTailUntil = Math.max(suppressDescEditTailUntil, now + 600)
   suppressDescEditOutsideCloseUntil = Math.max(suppressDescEditOutsideCloseUntil, now + 600)
-  commitRightMenuDescFromPointer(insideSaveBtn)
+  if (insideSaveBtn)
+    commitRightMenuDescFromPointer(true)
+  else
+    cancelRightMenuDescFromPointer()
 }
 
 function setDescEditTouchListener(active: boolean) {
@@ -2455,7 +2481,7 @@ async function commitInlineRightMenuDesc(explicitSave = false) {
   if (!target)
     return
 
-  const prevDesc = (target.description || '').trim()
+  const prevDesc = (target.description || '').replace(/\r\n/g, '\n').trim()
   if (!forceSave && nextDesc === prevDesc)
     return
 
@@ -2491,7 +2517,9 @@ function renderRightMenuDescRow() {
   const canEdit = isLoggedIn.value && !rightMenuDescSaving.value
 
   if (rightMenuDescEditing.value && canEdit) {
-    const initialEmpty = !rightMenuDescDraft.trim()
+    const initialDraft = rightMenuDescDraft.replace(/\r\n/g, '\n').trim().slice(0, 50)
+    const initialDisabled = initialDraft === getNormalizedRightMenuOriginalDesc()
+    const initialEmptyDraft = initialDraft.length === 0
     return h(
       'div',
       {
@@ -2529,7 +2557,11 @@ function renderRightMenuDescRow() {
             }
           },
           onBlur: () => {
-            void commitInlineRightMenuDesc()
+            if (rightMenuDescPendingExplicitSave) {
+              void commitInlineRightMenuDesc(true)
+              return
+            }
+            cancelInlineRightMenuDesc()
           },
         }),
         h(
@@ -2537,16 +2569,16 @@ function renderRightMenuDescRow() {
           {
             'ref': setRightMenuDescSaveBtnRef,
             'type': 'button',
-            'class': ['sp-menu-desc-action-btn', 'is-save', { 'is-disabled': initialEmpty }],
+            'class': ['sp-menu-desc-action-btn', 'is-save', { 'is-disabled': initialDisabled, 'is-empty-draft': initialEmptyDraft }],
             'tabindex': -1,
-            'title': initialEmpty ? undefined : t('common.save'),
+            'title': initialDisabled ? undefined : t('common.save'),
             'aria-label': t('common.save'),
-            'aria-disabled': initialEmpty ? 'true' : 'false',
+            'aria-disabled': initialDisabled ? 'true' : 'false',
             'onMousedown': (e: MouseEvent) => e.stopPropagation(),
             'onClick': (e: MouseEvent) => {
               e.preventDefault()
               e.stopPropagation()
-              if (isRightMenuDescInputEmpty())
+              if (!hasRightMenuDescChanged())
                 return
               void commitInlineRightMenuDesc(true)
             },
@@ -6547,16 +6579,36 @@ onUnmounted(() => {
   color: var(--sp-control-ink);
 }
 
-:global(.sp-menu-desc-action-btn.is-save.is-disabled),
-:global(.sp-menu-desc-action-btn.is-save.is-disabled:hover),
-:global(.sp-menu-desc-action-btn.is-save.is-disabled:focus-visible) {
-  opacity: 0.32;
+:global(.sp-menu-desc-action-btn.is-save.is-disabled) {
+  opacity: 0;
   background-color: transparent;
   background-image: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   color: var(--sp-control-ink-secondary);
   cursor: not-allowed;
+}
+
+:global(.sp-menu-desc-action-btn.is-save.is-disabled:hover),
+:global(.sp-menu-desc-action-btn.is-save.is-disabled:focus-visible) {
+  opacity: 1;
+  background-color: var(--sp-control-bg-hover);
+  background-image: none;
+  backdrop-filter: var(--sp-floating-blur);
+  -webkit-backdrop-filter: var(--sp-floating-blur);
+  color: var(--sp-control-ink-secondary);
+  cursor: not-allowed;
+}
+
+:global(.sp-menu-desc-action-btn.is-save.is-disabled.is-empty-draft:hover),
+:global(.sp-menu-desc-action-btn.is-save.is-disabled.is-empty-draft:focus-visible) {
+  background-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+:global(.sp-menu-desc-action-btn.is-save.is-disabled svg) {
+  opacity: 0.34;
 }
 
 @media (hover: none) {
@@ -6574,7 +6626,13 @@ onUnmounted(() => {
   }
 
   :global(.sp-menu-desc-action-btn.is-save.is-disabled) {
-    opacity: 0.32;
+    opacity: 1;
+    background-color: var(--sp-control-bg-hover);
+    backdrop-filter: var(--sp-floating-blur);
+    -webkit-backdrop-filter: var(--sp-floating-blur);
+  }
+
+  :global(.sp-menu-desc-action-btn.is-save.is-disabled.is-empty-draft) {
     background-color: transparent;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
