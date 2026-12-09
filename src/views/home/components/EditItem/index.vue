@@ -616,6 +616,7 @@ watch(() => props.visible, (newValue) => {
   <RoundCardModal
     v-model:show="show"
     size="small"
+    :mask-closable="false"
     style="width: min(660px, 94vw);"
     :title="modalTitle"
   >

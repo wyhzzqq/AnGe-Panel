@@ -172,6 +172,7 @@ onUnmounted(() => {
 <template>
   <RoundCardModal
     v-model:show="show"
+    :mask-closable="false"
     style="max-width: 960px; width: 94vw;"
     size="small"
     content-style="padding: 0;"

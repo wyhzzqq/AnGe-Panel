@@ -14,6 +14,7 @@ import { consumePendingSessionToast } from '@/utils/authCache'
 import { renderLanguageOptionIcon } from '@/utils/choiceIcons'
 import { languageOptions } from '@/utils/defaultData'
 import { computeGroupsMaxLinkCount, getItemExtraUrls, itemHasLinkSlot, resolveLinkSlotLabel } from '@/utils/linkSlots'
+import { hasVisibleFloatingPanel } from '@/utils/floatingDismissGuard'
 import type { Language } from '@/store/modules/app/helper'
 import { useAppStore, useAuthStore, usePanelState } from '@/store'
 import { DEFAULT_HERO_SEP_TEXT, resolveBackgroundImageSrc, sanitizeHeroSepText } from '@/store/modules/panel/helper'
@@ -1972,8 +1973,8 @@ function setSortingCursor(active: boolean) {
 
 function handleDragChoose() {
   clearPendingItemClick()
-  // 若鼠标已松开或页面已失焦/隐藏（例如新开窗口抢占焦点导致丢 mouseup），立即中止幽灵拖拽态
-  if (!isPrimaryPointerDown || (typeof document !== 'undefined' && (document.hidden || !document.hasFocus()))) {
+  // 若鼠标已松开、页面已失焦/隐藏或仍有浮层弹开，立即中止预拖拽态
+  if (!isPrimaryPointerDown || hasVisibleFloatingPanel() || (typeof document !== 'undefined' && (document.hidden || !document.hasFocus()))) {
     dragChosenActive = false
     dragStartedDuringChoose = false
     cancelPendingSortableDrag()
@@ -2435,10 +2436,182 @@ function updateItemDescriptionLocal(itemId: number | undefined, groupId: number 
   }
 }
 
-function startInlineEditRightMenuDesc() {
+function resolveCaretOffsetFromPoint(
+  containerEl: HTMLElement | null,
+  clientX: number,
+  clientY: number,
+  targetValue: string,
+): number | null {
+  if (!containerEl || typeof document === 'undefined' || !Number.isFinite(clientX) || !Number.isFinite(clientY))
+    return null
+  if (!targetValue)
+    return 0
+
+  const segments: Array<{ node: Text; start: number; end: number }> = []
+  let rawText = ''
+  const walker = document.createTreeWalker(containerEl, NodeFilter.SHOW_TEXT)
+  let current = walker.nextNode()
+  while (current) {
+    const textNode = current as Text
+    const len = textNode.data.length
+    if (len > 0) {
+      segments.push({ node: textNode, start: rawText.length, end: rawText.length + len })
+      rawText += textNode.data
+    }
+    current = walker.nextNode()
+  }
+  if (!rawText || segments.length === 0)
+    return null
+
+  let baseOffset = rawText.indexOf(targetValue)
+  if (baseOffset < 0)
+    baseOffset = rawText.length - rawText.trimStart().length
+
+  const resolveDomPoint = (domOffset: number): { node: Text; offset: number } | null => {
+    for (const seg of segments) {
+      if (domOffset >= seg.start && domOffset <= seg.end)
+        return { node: seg.node, offset: domOffset - seg.start }
+    }
+    return null
+  }
+
+  // 按字素/码点切分，避免把代理对或组合 Emoji 从中间拆开
+  const units: Array<{ start: number; end: number; text: string }> = []
+  const SegmenterCtor = (Intl as any)?.Segmenter
+  if (typeof SegmenterCtor === 'function') {
+    const seg = new SegmenterCtor(undefined, { granularity: 'grapheme' })
+    for (const part of seg.segment(targetValue)) {
+      const start = part.index as number
+      const text = part.segment as string
+      units.push({ start, end: start + text.length, text })
+    }
+  }
+  else {
+    let idx = 0
+    while (idx < targetValue.length) {
+      const cp = targetValue.codePointAt(idx)
+      const step = cp !== undefined && cp > 0xFFFF ? 2 : 1
+      units.push({ start: idx, end: idx + step, text: targetValue.slice(idx, idx + step) })
+      idx += step
+    }
+  }
+
+  interface CharBox {
+    start: number
+    end: number
+    left: number
+    right: number
+    top: number
+    bottom: number
+    midX: number
+    midY: number
+  }
+
+  const range = document.createRange()
+  const boxes: CharBox[] = []
+  for (const unit of units) {
+    if (unit.text === '\n' || unit.text === '\r')
+      continue
+    const startPt = resolveDomPoint(baseOffset + unit.start)
+    const endPt = resolveDomPoint(baseOffset + unit.end)
+    if (!startPt || !endPt)
+      continue
+    try {
+      range.setStart(startPt.node, startPt.offset)
+      range.setEnd(endPt.node, endPt.offset)
+    }
+    catch {
+      continue
+    }
+    const clientRects = range.getClientRects()
+    let rect: DOMRect | null = null
+    for (let i = 0; i < clientRects.length; i++) {
+      const r = clientRects[i]
+      if (r.width > 0 || r.height > 0) {
+        rect = r
+        break
+      }
+    }
+    if (!rect || (rect.width <= 0 && rect.height <= 0))
+      continue
+    boxes.push({
+      start: unit.start,
+      end: unit.end,
+      left: rect.left,
+      right: rect.right,
+      top: rect.top,
+      bottom: rect.bottom,
+      midX: (rect.left + rect.right) / 2,
+      midY: (rect.top + rect.bottom) / 2,
+    })
+  }
+  range.detach?.()
+
+  if (boxes.length === 0)
+    return null
+
+  interface VisualLine {
+    top: number
+    bottom: number
+    midY: number
+    chars: CharBox[]
+  }
+  const lines: VisualLine[] = []
+  for (const box of boxes) {
+    const lastLine = lines[lines.length - 1]
+    const boxHeight = Math.max(8, box.bottom - box.top)
+    if (lastLine && box.top < lastLine.bottom - 2 && Math.abs(box.midY - lastLine.midY) <= boxHeight * 0.65) {
+      lastLine.chars.push(box)
+      lastLine.top = Math.min(lastLine.top, box.top)
+      lastLine.bottom = Math.max(lastLine.bottom, box.bottom)
+      lastLine.midY = (lastLine.top + lastLine.bottom) / 2
+    }
+    else {
+      lines.push({
+        top: box.top,
+        bottom: box.bottom,
+        midY: box.midY,
+        chars: [box],
+      })
+    }
+  }
+
+  let targetLine = lines[0]
+  let bestLineDist = Number.POSITIVE_INFINITY
+  for (const line of lines) {
+    if (clientY >= line.top && clientY <= line.bottom) {
+      targetLine = line
+      break
+    }
+    const dist = Math.abs(clientY - line.midY)
+    if (dist < bestLineDist) {
+      bestLineDist = dist
+      targetLine = line
+    }
+  }
+
+  const chars = targetLine.chars.slice().sort((a, b) => a.left - b.left)
+  const first = chars[0]
+  const last = chars[chars.length - 1]
+  if (clientX <= first.left)
+    return first.start
+  if (clientX >= last.right)
+    return last.end
+
+  for (const c of chars) {
+    if (clientX < c.left)
+      return c.start
+    if (clientX <= c.right)
+      return clientX < c.midX ? c.start : c.end
+  }
+  return last.end
+}
+
+function startInlineEditRightMenuDesc(caretOffset?: number | null) {
   const selected = currentRightSelectItem.value
   if (!isLoggedIn.value || !selected || rightMenuDescSaving.value)
     return
+  window.getSelection()?.removeAllRanges()
   rightMenuDescCanceling = false
   rightMenuDescDraft = (selected.description || '').trim()
   rightMenuDescEditing.value = true
@@ -2451,7 +2624,8 @@ function startInlineEditRightMenuDesc() {
     syncRightMenuDescSaveButtonState()
     el.focus({ preventScroll: true })
     const len = el.value.length
-    el.setSelectionRange(len, len)
+    const pos = typeof caretOffset === 'number' ? Math.max(0, Math.min(len, caretOffset)) : len
+    el.setSelectionRange(pos, pos)
   })
 }
 
@@ -2598,8 +2772,13 @@ function renderRightMenuDescRow() {
       onDblclick: (e: MouseEvent) => {
         e.preventDefault()
         e.stopPropagation()
-        if (canEdit)
-          startInlineEditRightMenuDesc()
+        if (canEdit) {
+          const textEl = (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('.sp-menu-desc-text') ?? null
+          const caretOffset = descText
+            ? resolveCaretOffsetFromPoint(textEl, e.clientX, e.clientY, descText)
+            : 0
+          startInlineEditRightMenuDesc(caretOffset)
+        }
       },
     },
     [
@@ -2830,17 +3009,20 @@ function handleGroupTitleDblClick(e: MouseEvent, group: ItemGroup) {
     return
   e.preventDefault()
   e.stopPropagation()
-  startEditGroupTitle(group)
+  const titleEl = (e.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('.sp-group-title') ?? null
+  const caretOffset = titleEl ? resolveCaretOffsetFromPoint(titleEl, e.clientX, e.clientY, group.title || '') : null
+  startEditGroupTitle(group, caretOffset)
 }
 
 function setGroupTitleInputRef(el: unknown) {
   groupTitleInputRef.value = (el as HTMLInputElement | null) ?? null
 }
 
-function startEditGroupTitle(group: ItemGroup) {
+function startEditGroupTitle(group: ItemGroup, caretOffset?: number | null) {
   clearPendingGroupTitleClick()
   if (!isLoggedIn.value || !group.id || isSavingGroupTitle.value)
     return
+  window.getSelection()?.removeAllRanges()
   editingGroupId.value = group.id as number
   editingGroupTitle.value = group.title || ''
   groupTitleError.value = ''
@@ -2850,7 +3032,8 @@ function startEditGroupTitle(group: ItemGroup) {
     if (inputEl) {
       inputEl.focus()
       const len = inputEl.value.length
-      inputEl.setSelectionRange(len, len)
+      const pos = typeof caretOffset === 'number' ? Math.max(0, Math.min(len, caretOffset)) : len
+      inputEl.setSelectionRange(pos, pos)
     }
   })
 }
@@ -2961,12 +3144,16 @@ function handleBrandTitleMouseDown(e: MouseEvent) {
     e.preventDefault()
 }
 
-function startEditBrandTitle() {
+function startEditBrandTitle(e?: MouseEvent) {
   if (!isLoggedIn.value || isSavingBrandTitle.value || isEditingBrandTitle.value)
     return
+  const nextTitle = panelState.panelConfig.logoText || 'AnGe-Panel'
+  const caretOffset = e
+    ? resolveCaretOffsetFromPoint(e.currentTarget as HTMLElement | null, e.clientX, e.clientY, nextTitle)
+    : null
   window.getSelection()?.removeAllRanges()
   isEditingBrandTitle.value = true
-  editingBrandTitle.value = panelState.panelConfig.logoText || 'AnGe-Panel'
+  editingBrandTitle.value = nextTitle
   brandTitleError.value = ''
   suppressBrandBlurCommit = false
   nextTick(() => {
@@ -2974,7 +3161,8 @@ function startEditBrandTitle() {
     if (inputEl) {
       inputEl.focus()
       const len = inputEl.value.length
-      inputEl.setSelectionRange(len, len)
+      const pos = typeof caretOffset === 'number' ? Math.max(0, Math.min(len, caretOffset)) : len
+      inputEl.setSelectionRange(pos, pos)
     }
   })
 }
@@ -3564,7 +3752,7 @@ onUnmounted(() => {
                 :class="{ 'is-editable': isLoggedIn }"
                 :style="heroTitleColorStyle"
                 @mousedown="handleBrandTitleMouseDown"
-                @dblclick.stop.prevent="startEditBrandTitle"
+                @dblclick.stop.prevent="(e) => startEditBrandTitle(e)"
               >
                 {{ panelState.panelConfig.logoText || 'AnGe-Panel' }}
               </h1>
