@@ -19,6 +19,7 @@ import {
   DEFAULT_HERO_SEP_TEXT,
   DEFAULT_HERO_TIME_SIZE_PX,
   DEFAULT_HERO_TITLE_SIZE_PX,
+  DEFAULT_LOGO_TEXT,
   HERO_DATE_SIZE_MAX_PX,
   HERO_DATE_SIZE_MIN_PX,
   HERO_TIME_SIZE_MAX_PX,
@@ -345,6 +346,16 @@ const heroDateBold = computed({
   get: () => panelState.panelConfig.topClockDateBold === true,
   set: (v: boolean) => { panelState.panelConfig.topClockDateBold = v },
 })
+
+const hasCustomLogoText = computed(() =>
+  (panelState.panelConfig.logoText || '').trim() !== DEFAULT_LOGO_TEXT,
+)
+
+function resetLogoText() {
+  if (!hasCustomLogoText.value)
+    return
+  panelState.panelConfig.logoText = DEFAULT_LOGO_TEXT
+}
 
 const hasCustomHeroStyle = computed(() => {
   const cfg = panelState.panelConfig
@@ -742,8 +753,28 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="mt-3">
-        <div class="sp-field-label">
-          {{ $t('apps.baseSettings.brandTitleLabel') }}
+        <div class="sp-field-label-row">
+          <span class="sp-field-label !mb-0">{{ $t('apps.baseSettings.brandTitleLabel') }}</span>
+          <button
+            type="button"
+            class="sp-inline-reset-link"
+            :disabled="!hasCustomLogoText"
+            @click="resetLogoText"
+          >
+            <span>{{ $t('apps.baseSettings.heroStyleReset') }}</span>
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              class="sp-inline-reset-arrow"
+              aria-hidden="true"
+            >
+              <path d="M6 3.75 10.25 8 6 12.25" />
+            </svg>
+          </button>
         </div>
         <NInput
           v-model:value="panelState.panelConfig.logoText"
@@ -1020,6 +1051,14 @@ onBeforeUnmount(() => {
         <div class="sp-compact-switch">
           <span>{{ $t('apps.baseSettings.rightScrollBarShow') }}</span>
           <NSwitch v-model:value="panelState.panelConfig.rightScrollBarShow" size="small" />
+        </div>
+        <div class="sp-compact-switch">
+          <span>{{ $t('apps.baseSettings.itemHoverDescriptionShow') }}</span>
+          <NSwitch v-model:value="panelState.panelConfig.itemHoverDescriptionShow" size="small" />
+        </div>
+        <div class="sp-compact-switch">
+          <span>{{ $t('apps.baseSettings.itemRightMenuDescriptionShow') }}</span>
+          <NSwitch v-model:value="panelState.panelConfig.itemRightMenuDescriptionShow" size="small" />
         </div>
       </div>
 
@@ -1321,6 +1360,44 @@ onBeforeUnmount(() => {
   line-height: 1.4;
   color: var(--sp-ink-secondary);
   margin-bottom: 6px;
+}
+
+.sp-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.sp-inline-reset-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px;
+  border: none;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--sp-ink-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--sp-dur-fast) var(--sp-ease), opacity var(--sp-dur-fast) var(--sp-ease);
+}
+
+.sp-inline-reset-link:hover:not(:disabled) {
+  color: var(--sp-accent);
+}
+
+.sp-inline-reset-link:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.sp-inline-reset-arrow {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
 }
 
 .sp-sliders-grid {

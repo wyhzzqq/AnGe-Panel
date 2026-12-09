@@ -28,7 +28,7 @@ const effectivePanelSlogan = computed(() =>
   sanitizeSloganText(appStore.panelSlogan, PANEL_SLOGAN_MAX_LENGTH) || t('apps.about.slogan'),
 )
 
-const versionName = ref('2.45')
+const versionName = ref('2.46')
 const runtimeEnv = ref('')
 const osRelease = ref('')
 const archLabel = ref('')
@@ -709,10 +709,18 @@ onUnmounted(() => {
 }
 
 .sp-about-divider {
-  width: 100%;
-  height: 1px;
-  background-color: var(--sp-border);
-  margin: 16px 0;
+  height: 0;
+  border: 0;
+  border-top: 1px solid var(--sp-border);
+  background: transparent;
+  margin: 16px 12px;
+}
+
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
+  .sp-about-divider {
+    transform: scaleY(0.5);
+    transform-origin: top center;
+  }
 }
 
 .sp-about-links {

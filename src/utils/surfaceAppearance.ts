@@ -135,7 +135,7 @@ export function computeControlSurfaceCssVars(
   // 纯净画布模式为纯色背景，开启 backdrop-filter 无视觉增益却消耗大量 GPU 合成层；仅壁纸态半透明时启用模糊
   const blur = (!isCleanCanvas && opacity > 0 && opacity < 100) ? 'blur(12px)' : 'none'
   // 下拉菜单、右键菜单、气泡与提示条等浮层会覆盖在其他控件上方，非完全实色时保持毛玻璃以兼顾通透与可读性
-  const floatingBlur = effectiveOpacity < 100 ? 'blur(12px)' : 'none'
+  const floatingBlur = (effectiveOpacity < 100 || hoverEffectiveOpacity < 100) ? 'blur(12px)' : 'none'
 
   // 高透明（低不透明度）时以底层画布明暗决定前景色；中高不透明度下浅色配深字、深色(#1E2530)配浅字
   const useLightSurfaceText = effectiveOpacity < 35
@@ -177,9 +177,14 @@ export function computeControlSurfaceCssVars(
     tabsActiveInk = '#111827'
   }
 
-  const tooltipBg = bg
-  const tooltipInk = ink
-  const tooltipBorder = border
+  const tooltipBg = bgHover
+  const useLightTooltipText = hoverEffectiveOpacity < 35
+    ? !isDarkBackground
+    : !isDark
+  const tooltipInk = useLightTooltipText ? '#111827' : '#F3F6FA'
+  const tooltipBorder = useLightTooltipText
+    ? (isCleanCanvas ? '#D5DCE6' : 'rgba(15, 23, 42, 0.14)')
+    : 'rgba(255, 255, 255, 0.18)'
 
   // 四象限动态悬停体系：
   // - 1px 内边框色按组件主题反色（浅色主题 -> 柔和主题绿，暗色主题 -> 极浅淡黄）

@@ -405,10 +405,19 @@ onUnmounted(() => {
 }
 
 .sp-nav-divider {
-  height: 1px;
-  margin: 6px 4px;
-  background-color: var(--sp-border);
+  height: 0;
+  margin: 6px 12px;
+  border: 0;
+  border-top: 1px solid var(--sp-border);
+  background: transparent;
   flex-shrink: 0;
+}
+
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
+  .sp-nav-divider {
+    transform: scaleY(0.5);
+    transform-origin: top center;
+  }
 }
 
 .sp-starter-user {

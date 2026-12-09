@@ -134,6 +134,8 @@ export function defaultStatePanelConfig(): Panel.panelConfig {
     floatingToolsPosition: 'right-top',
     leftCatalogShow: true,
     rightScrollBarShow: true,
+    itemHoverDescriptionShow: false,
+    itemRightMenuDescriptionShow: true,
 
     // Spacing (px)
     searchToBelowGapPx: 35,
@@ -191,6 +193,8 @@ export function normalizePanelConfig(config?: Partial<Panel.panelConfig> | null)
   merged.backgroundMaskDark = clampWallpaperMask(config?.backgroundMaskDark, DEFAULT_BG_MASK_DARK)
   merged.controlBgOpacity = clampControlBgOpacity(config?.controlBgOpacity, DEFAULT_CONTROL_BG_OPACITY)
   merged.controlBgHoverOpacity = resolveControlBgHoverOpacity(config?.controlBgHoverOpacity, merged.controlBgOpacity)
+  merged.itemHoverDescriptionShow = typeof config?.itemHoverDescriptionShow === 'boolean' ? config.itemHoverDescriptionShow : false
+  merged.itemRightMenuDescriptionShow = typeof config?.itemRightMenuDescriptionShow === 'boolean' ? config.itemRightMenuDescriptionShow : true
   const prevSpacingVersion = Number(config?.spacingVersion ?? 0)
   const isLegacyV1 = !config || prevSpacingVersion < 2
   const isLegacyV2 = !config || prevSpacingVersion < 3

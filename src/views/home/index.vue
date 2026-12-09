@@ -542,6 +542,7 @@ function handleWindowBlur() {
   clearPendingItemClick()
   clearPendingGroupTitleClick()
   cancelPendingSortableDrag()
+  resetRightMenuDescInteractionGuard()
 }
 
 function handleDocumentVisibilityChange() {
@@ -1290,9 +1291,8 @@ const accountDropdownOptions = computed<DropdownOption[]>(() => {
         ]),
     },
     {
-      type: 'render',
+      type: 'divider',
       key: 'account-divider-settings',
-      render: () => h('div', { class: 'sp-account-menu-divider', role: 'separator' }),
     },
     {
       key: 'action:settings',
@@ -1412,6 +1412,13 @@ function getSafeItemHref(url?: string): string | undefined {
   if (!target || !isSafeNavigationUrl(target))
     return undefined
   return target
+}
+
+function getItemHoverDescriptionTip(item?: Panel.ItemInfo | null): string | undefined {
+  if (!panelState.panelConfig.itemHoverDescriptionShow)
+    return undefined
+  const desc = (item?.description || '').trim()
+  return desc || undefined
 }
 
 function openItemEditModal(item: Panel.ItemInfo) {
@@ -1665,6 +1672,10 @@ async function handleMoveItemToGroup(item: Panel.ItemInfo, targetGroupId: number
 }
 
 function handleRightMenuSelect(key: string | number) {
+  if (rightMenuDescEditing.value) {
+    void commitInlineRightMenuDesc()
+    return
+  }
   dropdownShow.value = false
   const selected = currentRightSelectItem.value
   if (!selected)
@@ -1824,9 +1835,14 @@ function handleContextMenu(e: MouseEvent, _itemGroupIndex: number, item: Panel.I
   if (isDragging.value)
     return
   e.preventDefault()
+  if (rightMenuDescEditing.value || descEditDismissButton !== null || Date.now() < suppressDescEditContextMenuUntil)
+    return
   // 移动端统一由 420ms 触摸长按接管二级菜单，拦截 Android 500ms 系统 contextmenu 防止重开/闪烁
   if (isMobile.value || touchLongPressTriggered || Date.now() < suppressOutsideCloseUntil)
     return
+  rightMenuDescCanceling = false
+  rightMenuDescEditing.value = false
+  rightMenuDescInputEl = null
   currentRightSelectItem.value = item
   dropdownShow.value = false
   nextTick().then(() => {
@@ -1837,8 +1853,17 @@ function handleContextMenu(e: MouseEvent, _itemGroupIndex: number, item: Panel.I
 }
 
 function onClickoutside() {
-  if (touchLongPressTriggered || Date.now() < suppressOutsideCloseUntil)
+  if (
+    touchLongPressTriggered
+    || Date.now() < suppressOutsideCloseUntil
+    || Date.now() < suppressDescEditOutsideCloseUntil
+  ) {
     return
+  }
+  if (rightMenuDescEditing.value) {
+    void commitInlineRightMenuDesc()
+    return
+  }
   if (dropdownShow.value) {
     dropdownShow.value = false
     // 点击菜单外部（空白或其它图标）仅关闭弹窗菜单，阻止该次点击透传触发底层链接或按钮
@@ -2101,6 +2126,478 @@ async function handleDragEnd(evt: any) {
   }
 }
 
+const rightMenuDescEditing = ref(false)
+const rightMenuDescSaving = ref(false)
+let rightMenuDescDraft = ''
+let rightMenuDescInputEl: HTMLTextAreaElement | null = null
+let rightMenuDescSaveBtnEl: HTMLButtonElement | null = null
+let rightMenuDescCanceling = false
+let descEditDismissButton: number | null = null
+let descEditContextMenuConsumed = false
+let isSelectingInRightMenuDesc = false
+let rightMenuDescPendingExplicitSave = false
+let suppressDescEditTailUntil = 0
+let suppressDescEditContextMenuUntil = 0
+let suppressDescEditOutsideCloseUntil = 0
+let descEditTouchListenerBound = false
+
+function isTargetInsideRightMenuDescEditor(target: EventTarget | null): boolean {
+  return Boolean(
+    rightMenuDescInputEl
+    && target instanceof Node
+    && (target === rightMenuDescInputEl || rightMenuDescInputEl.contains(target)),
+  )
+}
+
+function isTargetInsideRightMenuDescSaveBtn(target: EventTarget | null): boolean {
+  return Boolean(target instanceof Element && target.closest('.sp-menu-desc-action-btn.is-save'))
+}
+
+function isRightMenuDescInputEmpty(): boolean {
+  const raw = rightMenuDescInputEl ? rightMenuDescInputEl.value : rightMenuDescDraft
+  return raw.trim().length === 0
+}
+
+function syncRightMenuDescSaveButtonState() {
+  const btn = rightMenuDescSaveBtnEl
+  if (!btn)
+    return
+  const empty = isRightMenuDescInputEmpty()
+  btn.classList.toggle('is-disabled', empty)
+  btn.setAttribute('aria-disabled', empty ? 'true' : 'false')
+  if (empty) {
+    btn.removeAttribute('title')
+    btn.removeAttribute('data-sp-tip')
+  }
+  else {
+    btn.setAttribute('data-sp-tip', t('common.save'))
+  }
+}
+
+function syncRightMenuDescEditingBodyClass() {
+  if (typeof document === 'undefined')
+    return
+  const locked = rightMenuDescEditing.value || descEditDismissButton !== null
+  document.body.classList.toggle('sp-desc-editing', locked)
+}
+
+function resetRightMenuDescInteractionGuard() {
+  descEditDismissButton = null
+  descEditContextMenuConsumed = false
+  isSelectingInRightMenuDesc = false
+  rightMenuDescPendingExplicitSave = false
+  suppressDescEditTailUntil = 0
+  suppressDescEditContextMenuUntil = 0
+  suppressDescEditOutsideCloseUntil = 0
+  syncRightMenuDescEditingBodyClass()
+}
+
+function commitRightMenuDescFromPointer(explicitSave = false) {
+  if (explicitSave)
+    rightMenuDescPendingExplicitSave = true
+  const inputEl = rightMenuDescInputEl
+  if (inputEl && document.activeElement === inputEl)
+    inputEl.blur()
+  void commitInlineRightMenuDesc(explicitSave)
+}
+
+function handleWindowDescEditMouseDownCapture(e: MouseEvent) {
+  if (!rightMenuDescEditing.value) {
+    if (
+      descEditDismissButton !== null
+      || isSelectingInRightMenuDesc
+      || suppressDescEditTailUntil > 0
+      || suppressDescEditContextMenuUntil > 0
+      || suppressDescEditOutsideCloseUntil > 0
+    ) {
+      resetRightMenuDescInteractionGuard()
+    }
+    return
+  }
+
+  const insideEditor = isTargetInsideRightMenuDescEditor(e.target)
+  const insideSaveBtn = isTargetInsideRightMenuDescSaveBtn(e.target)
+  // 输入框内左键保留光标定位与拖选文本；未填写内容时点击置灰保存按钮不触发任何操作
+  if (e.button === 0 && insideEditor && !insideSaveBtn) {
+    isSelectingInRightMenuDesc = true
+    return
+  }
+
+  e.preventDefault()
+  e.stopPropagation()
+  e.stopImmediatePropagation()
+
+  if (e.button === 0 && insideSaveBtn && isRightMenuDescInputEmpty())
+    return
+
+  if (e.button === 0 || e.button === 2) {
+    const now = Date.now()
+    descEditDismissButton = e.button
+    descEditContextMenuConsumed = false
+    isSelectingInRightMenuDesc = false
+    suppressDescEditTailUntil = Math.max(suppressDescEditTailUntil, now + 800)
+    suppressDescEditOutsideCloseUntil = Math.max(suppressDescEditOutsideCloseUntil, now + 800)
+    if (e.button === 2)
+      suppressDescEditContextMenuUntil = Math.max(suppressDescEditContextMenuUntil, now + 800)
+    syncRightMenuDescEditingBodyClass()
+    commitRightMenuDescFromPointer(insideSaveBtn)
+  }
+}
+
+function handleWindowDescEditMouseUpCapture(e: MouseEvent) {
+  if (isSelectingInRightMenuDesc && e.button === 0) {
+    isSelectingInRightMenuDesc = false
+    if (!isTargetInsideRightMenuDescEditor(e.target)) {
+      const now = Date.now()
+      suppressDescEditTailUntil = Math.max(suppressDescEditTailUntil, now + 300)
+      suppressDescEditOutsideCloseUntil = Math.max(suppressDescEditOutsideCloseUntil, now + 300)
+    }
+    return
+  }
+
+  if (descEditDismissButton !== null && e.button === descEditDismissButton) {
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation()
+    const releasedBtn = descEditDismissButton
+    descEditDismissButton = null
+    const now = Date.now()
+    suppressDescEditTailUntil = Math.max(suppressDescEditTailUntil, now + 300)
+    suppressDescEditOutsideCloseUntil = Math.max(suppressDescEditOutsideCloseUntil, now + 300)
+    if (releasedBtn === 2 && !descEditContextMenuConsumed)
+      suppressDescEditContextMenuUntil = Math.max(suppressDescEditContextMenuUntil, now + 300)
+    descEditContextMenuConsumed = false
+    syncRightMenuDescEditingBodyClass()
+    return
+  }
+
+  if (rightMenuDescEditing.value && !isTargetInsideRightMenuDescEditor(e.target)) {
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation()
+  }
+}
+
+function handleWindowDescEditClickCapture(e: MouseEvent) {
+  if (rightMenuDescEditing.value) {
+    if (e.type === 'click' && e.button === 0 && isTargetInsideRightMenuDescEditor(e.target))
+      return
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation()
+    return
+  }
+
+  if (descEditDismissButton !== null || Date.now() < suppressDescEditTailUntil) {
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation()
+    if (e.type === 'click')
+      suppressDescEditTailUntil = 0
+  }
+}
+
+function handleWindowDescEditContextMenuCapture(e: MouseEvent) {
+  if (rightMenuDescEditing.value) {
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation()
+    descEditContextMenuConsumed = true
+    const now = Date.now()
+    suppressDescEditTailUntil = Math.max(suppressDescEditTailUntil, now + 300)
+    suppressDescEditOutsideCloseUntil = Math.max(suppressDescEditOutsideCloseUntil, now + 300)
+    commitRightMenuDescFromPointer()
+    return
+  }
+
+  if (descEditDismissButton === 2 || Date.now() < suppressDescEditContextMenuUntil) {
+    e.preventDefault()
+    e.stopPropagation()
+    e.stopImmediatePropagation()
+    if (descEditDismissButton === 2)
+      descEditContextMenuConsumed = true
+    suppressDescEditContextMenuUntil = 0
+  }
+}
+
+function handleWindowDescEditTouchStartCapture(e: TouchEvent) {
+  if (!rightMenuDescEditing.value)
+    return
+  const insideSaveBtn = isTargetInsideRightMenuDescSaveBtn(e.target)
+  if (isTargetInsideRightMenuDescEditor(e.target) && !insideSaveBtn)
+    return
+  if (e.cancelable)
+    e.preventDefault()
+  e.stopPropagation()
+  e.stopImmediatePropagation()
+  if (insideSaveBtn && isRightMenuDescInputEmpty())
+    return
+  const now = Date.now()
+  suppressDescEditTailUntil = Math.max(suppressDescEditTailUntil, now + 600)
+  suppressDescEditOutsideCloseUntil = Math.max(suppressDescEditOutsideCloseUntil, now + 600)
+  commitRightMenuDescFromPointer(insideSaveBtn)
+}
+
+function setDescEditTouchListener(active: boolean) {
+  if (typeof window === 'undefined')
+    return
+  if (active && !descEditTouchListenerBound) {
+    window.addEventListener('touchstart', handleWindowDescEditTouchStartCapture, { capture: true, passive: false })
+    descEditTouchListenerBound = true
+  }
+  else if (!active && descEditTouchListenerBound) {
+    window.removeEventListener('touchstart', handleWindowDescEditTouchStartCapture, { capture: true })
+    descEditTouchListenerBound = false
+  }
+}
+
+watch(
+  rightMenuDescEditing,
+  (editing) => {
+    setDescEditTouchListener(editing)
+    syncRightMenuDescEditingBodyClass()
+  },
+  { flush: 'sync' },
+)
+
+watch(dropdownShow, (show) => {
+  if (!show && rightMenuDescEditing.value)
+    cancelInlineRightMenuDesc()
+})
+
+function resizeRightMenuDescTextarea(el: HTMLTextAreaElement | null) {
+  if (!el)
+    return
+  el.style.height = 'auto'
+  const nextHeight = Math.max(19, Math.min(180, el.scrollHeight))
+  el.style.height = `${nextHeight}px`
+  el.style.overflowY = el.scrollHeight > 180 ? 'auto' : 'hidden'
+}
+
+function setRightMenuDescInputRef(el: unknown) {
+  if (el instanceof HTMLTextAreaElement) {
+    rightMenuDescInputEl = el
+  }
+  else if (!el) {
+    rightMenuDescInputEl = null
+  }
+}
+
+function setRightMenuDescSaveBtnRef(el: unknown) {
+  if (el instanceof HTMLButtonElement) {
+    rightMenuDescSaveBtnEl = el
+    syncRightMenuDescSaveButtonState()
+  }
+  else if (!el) {
+    rightMenuDescSaveBtnEl = null
+  }
+}
+
+function updateItemDescriptionLocal(itemId: number | undefined, groupId: number | undefined, nextDesc: string) {
+  if (currentRightSelectItem.value && currentRightSelectItem.value.id === itemId)
+    currentRightSelectItem.value.description = nextDesc
+  if (!itemId)
+    return
+  for (const g of items.value) {
+    if (groupId && g.id !== groupId)
+      continue
+    const target = g.items?.find(it => it.id === itemId)
+    if (target) {
+      target.description = nextDesc
+      break
+    }
+  }
+}
+
+function startInlineEditRightMenuDesc() {
+  const selected = currentRightSelectItem.value
+  if (!isLoggedIn.value || !selected || rightMenuDescSaving.value)
+    return
+  rightMenuDescCanceling = false
+  rightMenuDescDraft = (selected.description || '').trim()
+  rightMenuDescEditing.value = true
+  nextTick(() => {
+    const el = rightMenuDescInputEl
+    if (!el)
+      return
+    el.value = rightMenuDescDraft
+    resizeRightMenuDescTextarea(el)
+    syncRightMenuDescSaveButtonState()
+    el.focus({ preventScroll: true })
+    const len = el.value.length
+    el.setSelectionRange(len, len)
+  })
+}
+
+function cancelInlineRightMenuDesc() {
+  rightMenuDescCanceling = true
+  rightMenuDescEditing.value = false
+  rightMenuDescDraft = ''
+  rightMenuDescInputEl = null
+  rightMenuDescSaveBtnEl = null
+}
+
+async function commitInlineRightMenuDesc(explicitSave = false) {
+  const forceSave = explicitSave || rightMenuDescPendingExplicitSave
+  rightMenuDescPendingExplicitSave = false
+  if (!rightMenuDescEditing.value || rightMenuDescSaving.value)
+    return
+  if (rightMenuDescCanceling) {
+    rightMenuDescCanceling = false
+    return
+  }
+  const rawVal = rightMenuDescInputEl ? rightMenuDescInputEl.value : rightMenuDescDraft
+  const nextDesc = rawVal.replace(/\r\n/g, '\n').trim().slice(0, 50)
+  const target = currentRightSelectItem.value
+  rightMenuDescEditing.value = false
+  rightMenuDescInputEl = null
+  rightMenuDescSaveBtnEl = null
+  if (!target)
+    return
+
+  const prevDesc = (target.description || '').trim()
+  if (!forceSave && nextDesc === prevDesc)
+    return
+
+  const itemId = target.id as number | undefined
+  const groupId = target.itemIconGroupId as number | undefined
+  rightMenuDescSaving.value = true
+  updateItemDescriptionLocal(itemId, groupId, nextDesc)
+  refreshFilteredView()
+  try {
+    const { code, msg } = await edit({ ...target, description: nextDesc })
+    if (code === 0) {
+      ms.success(t('common.saveSuccess'))
+    }
+    else {
+      updateItemDescriptionLocal(itemId, groupId, prevDesc)
+      refreshFilteredView()
+      ms.error(`${t('common.saveFail')}: ${msg}`)
+    }
+  }
+  catch (err: any) {
+    updateItemDescriptionLocal(itemId, groupId, prevDesc)
+    refreshFilteredView()
+    ms.error(`${t('common.saveFail')}: ${err?.message ?? err}`)
+  }
+  finally {
+    rightMenuDescSaving.value = false
+  }
+}
+
+function renderRightMenuDescRow() {
+  const selected = currentRightSelectItem.value
+  const descText = (selected?.description || '').trim()
+  const canEdit = isLoggedIn.value && !rightMenuDescSaving.value
+
+  if (rightMenuDescEditing.value && canEdit) {
+    const initialEmpty = !rightMenuDescDraft.trim()
+    return h(
+      'div',
+      {
+        class: 'sp-menu-desc-row is-editing',
+        onMousedown: (e: MouseEvent) => e.stopPropagation(),
+        onClick: (e: MouseEvent) => e.stopPropagation(),
+        onDblclick: (e: MouseEvent) => e.stopPropagation(),
+      },
+      [
+        h('textarea', {
+          ref: setRightMenuDescInputRef,
+          class: 'sp-menu-desc-editor',
+          rows: 1,
+          maxlength: 50,
+          defaultValue: rightMenuDescDraft,
+          placeholder: t('panelHome.noDescription'),
+          'aria-label': t('common.description'),
+          onInput: (e: Event) => {
+            const el = e.target as HTMLTextAreaElement
+            rightMenuDescDraft = el.value
+            resizeRightMenuDescTextarea(el)
+            syncRightMenuDescSaveButtonState()
+          },
+          onKeydown: (e: KeyboardEvent) => {
+            e.stopPropagation()
+            if (isImeComposing(e))
+              return
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              void commitInlineRightMenuDesc()
+            }
+            else if (e.key === 'Escape') {
+              e.preventDefault()
+              cancelInlineRightMenuDesc()
+            }
+          },
+          onBlur: () => {
+            void commitInlineRightMenuDesc()
+          },
+        }),
+        h(
+          'button',
+          {
+            'ref': setRightMenuDescSaveBtnRef,
+            'type': 'button',
+            'class': ['sp-menu-desc-action-btn', 'is-save', { 'is-disabled': initialEmpty }],
+            'tabindex': -1,
+            'title': initialEmpty ? undefined : t('common.save'),
+            'aria-label': t('common.save'),
+            'aria-disabled': initialEmpty ? 'true' : 'false',
+            'onMousedown': (e: MouseEvent) => e.stopPropagation(),
+            'onClick': (e: MouseEvent) => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (isRightMenuDescInputEmpty())
+                return
+              void commitInlineRightMenuDesc(true)
+            },
+          },
+          [h(SvgIcon, { icon: 'lucide:save', style: 'font-size: 14px;' })],
+        ),
+      ],
+    )
+  }
+
+  return h(
+    'div',
+    {
+      class: ['sp-menu-desc-row', { 'is-editable': canEdit }],
+      onMousedown: (e: MouseEvent) => e.stopPropagation(),
+      onClick: (e: MouseEvent) => e.stopPropagation(),
+      onDblclick: (e: MouseEvent) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (canEdit)
+          startInlineEditRightMenuDesc()
+      },
+    },
+    [
+      h(
+        'span',
+        { class: ['sp-menu-desc-text', { 'is-empty': !descText }] },
+        descText || t('panelHome.noDescription'),
+      ),
+      canEdit
+        ? h(
+          'button',
+          {
+            'type': 'button',
+            'class': ['sp-menu-desc-action-btn', { 'is-add': !descText }],
+            'title': descText ? t('common.edit') : t('common.add'),
+            'aria-label': descText ? t('common.edit') : t('common.add'),
+            'onMousedown': (e: MouseEvent) => e.stopPropagation(),
+            'onClick': (e: MouseEvent) => {
+              e.preventDefault()
+              e.stopPropagation()
+              startInlineEditRightMenuDesc()
+            },
+          },
+          [h(SvgIcon, { icon: descText ? 'lucide:square-pen' : 'lucide:plus', style: 'font-size: 14px;' })],
+        )
+        : null,
+    ],
+  )
+}
+
 const dropdownMenuOptions = computed<DropdownOption[]>(() => {
   const options: DropdownOption[] = []
   const selected = currentRightSelectItem.value
@@ -2167,8 +2664,20 @@ const dropdownMenuOptions = computed<DropdownOption[]>(() => {
     })
   }
 
-  if (isLoggedIn.value) {
+  const showRightMenuDesc = panelState.panelConfig.itemRightMenuDescriptionShow !== false
+  const hasDescRow = showRightMenuDesc && (isLoggedIn.value || Boolean((selected?.description || '').trim()))
+  if (hasDescRow) {
     if (links.length > 0)
+      options.push({ type: 'divider', key: 'div-desc' })
+    options.push({
+      type: 'render',
+      key: 'item-description',
+      render: () => renderRightMenuDescRow(),
+    })
+  }
+
+  if (isLoggedIn.value) {
+    if (links.length > 0 || hasDescRow)
       options.push({ type: 'divider', key: 'div-actions' })
 
     const otherGroups = items.value.filter(g => g.id && (g.id as number) !== (selected?.itemIconGroupId as number))
@@ -2198,7 +2707,9 @@ const dropdownMenuOptions = computed<DropdownOption[]>(() => {
 })
 
 function getDropdownMenuProps(option: DropdownOption | undefined) {
-  if (option?.key === 'move-to')
+  if (!option)
+    return { class: 'sp-item-context-menu' }
+  if (option.key === 'move-to')
     return { class: 'sp-move-submenu' }
   return {}
 }
@@ -2870,6 +3381,11 @@ onMounted(() => {
   updateIsMobile()
   window.addEventListener('resize', handleWindowResize, { passive: true })
   window.addEventListener('blur', handleWindowBlur)
+  window.addEventListener('mousedown', handleWindowDescEditMouseDownCapture, true)
+  window.addEventListener('mouseup', handleWindowDescEditMouseUpCapture, true)
+  window.addEventListener('click', handleWindowDescEditClickCapture, true)
+  window.addEventListener('auxclick', handleWindowDescEditClickCapture, true)
+  window.addEventListener('contextmenu', handleWindowDescEditContextMenuCapture, true)
   document.addEventListener('visibilitychange', handleDocumentVisibilityChange)
   document.addEventListener('touchstart', handleDocumentTouchStartCapture, { capture: true, passive: true })
   document.addEventListener('touchmove', handleDocumentTouchMoveCapture, { capture: true, passive: true })
@@ -2905,6 +3421,11 @@ onMounted(() => {
 
 onUnmounted(() => {
   setSortingCursor(false)
+  setDescEditTouchListener(false)
+  rightMenuDescEditing.value = false
+  resetRightMenuDescInteractionGuard()
+  if (typeof document !== 'undefined')
+    document.body.classList.remove('sp-desc-editing')
   clearTouchLongPress()
   clearResetLongPressFlagTimer()
   clearPendingGroupTitleClick()
@@ -2912,6 +3433,11 @@ onUnmounted(() => {
   cancelPendingSortableDrag()
   window.removeEventListener('resize', handleWindowResize)
   window.removeEventListener('blur', handleWindowBlur)
+  window.removeEventListener('mousedown', handleWindowDescEditMouseDownCapture, true)
+  window.removeEventListener('mouseup', handleWindowDescEditMouseUpCapture, true)
+  window.removeEventListener('click', handleWindowDescEditClickCapture, true)
+  window.removeEventListener('auxclick', handleWindowDescEditClickCapture, true)
+  window.removeEventListener('contextmenu', handleWindowDescEditContextMenuCapture, true)
   document.removeEventListener('visibilitychange', handleDocumentVisibilityChange)
   document.removeEventListener('touchstart', handleDocumentTouchStartCapture, { capture: true })
   document.removeEventListener('touchmove', handleDocumentTouchMoveCapture, { capture: true })
@@ -3948,6 +4474,7 @@ onUnmounted(() => {
                             :tabindex="getSafeItemHref(resolveItemActiveUrl(item)) ? undefined : 0"
                             :target="item.openMethod === 2 ? '_blank' : undefined"
                             :rel="item.openMethod === 2 ? 'noopener noreferrer' : undefined"
+                            :data-sp-tip="getItemHoverDescriptionTip(item)"
                             draggable="false"
                             class="sp-webpage-link"
                             @click="(e) => handleItemAnchorClick(e, itemGroupIndex, item)"
@@ -4052,6 +4579,7 @@ onUnmounted(() => {
                             :tabindex="getSafeItemHref(resolveItemActiveUrl(item)) ? undefined : 0"
                             :target="item.openMethod === 2 ? '_blank' : undefined"
                             :rel="item.openMethod === 2 ? 'noopener noreferrer' : undefined"
+                            :data-sp-tip="getItemHoverDescriptionTip(item)"
                             draggable="false"
                             :aria-label="item.title"
                             class="sp-item-focus-target sp-item-anchor"
@@ -4124,6 +4652,7 @@ onUnmounted(() => {
                             :tabindex="getSafeItemHref(resolveItemActiveUrl(item)) ? undefined : 0"
                             :target="item.openMethod === 2 ? '_blank' : undefined"
                             :rel="item.openMethod === 2 ? 'noopener noreferrer' : undefined"
+                            :data-sp-tip="getItemHoverDescriptionTip(item)"
                             draggable="false"
                             :aria-label="item.title"
                             class="sp-item-focus-target sp-item-anchor"
@@ -4203,6 +4732,7 @@ onUnmounted(() => {
       :y="dropdownMenuY"
       :options="dropdownMenuOptions"
       :menu-props="getDropdownMenuProps"
+      :keyboard="!rightMenuDescEditing"
       :show="dropdownShow"
       :on-clickoutside="onClickoutside"
       @select="handleRightMenuSelect"
@@ -5766,21 +6296,6 @@ onUnmounted(() => {
   user-select: none;
 }
 
-:global(.sp-account-menu-divider) {
-  height: 0;
-  margin: 4px 12px;
-  border: 0;
-  border-top: 1px solid var(--n-divider-color, var(--sp-control-border));
-  background: transparent;
-}
-
-@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
-  :global(.sp-account-menu-divider) {
-    transform: scaleY(0.5);
-    transform-origin: top center;
-  }
-}
-
 :global(.sp-account-menu-row),
 :global(.sp-account-action-row) {
   display: flex;
@@ -5888,11 +6403,19 @@ onUnmounted(() => {
   opacity: 1;
 }
 
+:global(.n-dropdown-menu.sp-item-context-menu) {
+  width: 204px;
+  min-width: 204px;
+  max-width: 204px;
+  box-sizing: border-box;
+}
+
 :global(.n-dropdown-menu .n-dropdown-option .n-dropdown-option-body.sp-menu-link-option .n-dropdown-option-body__label) {
   display: flex !important;
   align-items: center !important;
   flex: 1 1 auto !important;
   min-width: 0 !important;
+  overflow: hidden !important;
 }
 
 :global(.n-dropdown-menu .n-dropdown-option .n-dropdown-option-body.sp-menu-link-option .n-dropdown-option-body__suffix) {
@@ -5907,15 +6430,14 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-width: 148px;
-  padding-right: 4px;
+  min-width: 0;
+  padding-right: 10px;
   box-sizing: border-box;
 }
 
 :global(.sp-menu-link-text) {
   flex: 1;
   min-width: 0;
-  max-width: 200px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5941,6 +6463,160 @@ onUnmounted(() => {
 :global(.sp-menu-copy-btn:hover) {
   background-color: var(--sp-control-subtle);
   color: var(--sp-control-ink);
+}
+
+:global(.sp-menu-desc-row) {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px var(--n-option-prefix-width, 14px);
+  box-sizing: border-box;
+  cursor: default;
+}
+
+:global(.sp-menu-desc-row.is-editable) {
+  cursor: text;
+}
+
+:global(.sp-menu-desc-text) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--sp-control-ink-secondary);
+  text-align: justify;
+  text-justify: inter-ideograph;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  user-select: none;
+}
+
+:global(.sp-menu-desc-text.is-empty) {
+  opacity: 0.62;
+}
+
+:global(.sp-menu-desc-action-btn) {
+  position: absolute;
+  top: 3px;
+  right: 10px;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border: none;
+  border-radius: var(--sp-ui-radius-xs);
+  background-color: transparent;
+  color: var(--sp-control-ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: auto;
+  transition: opacity var(--sp-dur-fast) var(--sp-ease),
+              background-color var(--sp-dur-fast) var(--sp-ease),
+              color var(--sp-dur-fast) var(--sp-ease);
+}
+
+:global(.sp-menu-desc-action-btn.is-add) {
+  opacity: 1;
+  background-color: transparent;
+}
+
+:global(.sp-menu-desc-action-btn:hover),
+:global(.sp-menu-desc-action-btn:focus-visible) {
+  opacity: 1;
+  background-color: var(--sp-control-bg-hover);
+  backdrop-filter: var(--sp-floating-blur);
+  -webkit-backdrop-filter: var(--sp-floating-blur);
+  background-image: linear-gradient(var(--sp-control-subtle), var(--sp-control-subtle));
+  color: var(--sp-control-ink);
+}
+
+:global(.sp-menu-desc-action-btn.is-add:hover),
+:global(.sp-menu-desc-action-btn.is-add:focus-visible) {
+  background-color: var(--sp-control-subtle);
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--sp-control-ink);
+}
+
+:global(.sp-menu-desc-action-btn.is-save.is-disabled),
+:global(.sp-menu-desc-action-btn.is-save.is-disabled:hover),
+:global(.sp-menu-desc-action-btn.is-save.is-disabled:focus-visible) {
+  opacity: 0.32;
+  background-color: transparent;
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  color: var(--sp-control-ink-secondary);
+  cursor: not-allowed;
+}
+
+@media (hover: none) {
+  :global(.sp-menu-desc-action-btn) {
+    opacity: 1;
+    background-color: var(--sp-control-bg-hover);
+    backdrop-filter: var(--sp-floating-blur);
+    -webkit-backdrop-filter: var(--sp-floating-blur);
+  }
+
+  :global(.sp-menu-desc-action-btn.is-add) {
+    background-color: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  :global(.sp-menu-desc-action-btn.is-save.is-disabled) {
+    opacity: 0.32;
+    background-color: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+:global(.sp-menu-desc-editor) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 19px;
+  margin: 0;
+  padding: 0;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--sp-control-ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: justify;
+  text-justify: inter-ideograph;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  caret-color: var(--sp-accent);
+}
+
+:global(.sp-menu-desc-editor:focus),
+:global(.sp-menu-desc-editor:focus-visible) {
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+:global(.sp-menu-desc-editor::placeholder) {
+  color: var(--sp-control-ink-secondary);
+  opacity: 0.55;
 }
 
 :global(.sp-menu-group-row) {

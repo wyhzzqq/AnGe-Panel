@@ -896,10 +896,11 @@ onMounted(() => {
 }
 
 .sp-login-divider {
-  width: 100%;
-  height: 1px;
-  margin: 16px 0;
-  background-color: var(--sp-login-divider);
+  height: 0;
+  margin: 16px 12px;
+  border: 0;
+  border-top: 1px solid var(--sp-login-divider);
+  background: transparent;
 }
 
 .sp-login-public-wrap {
@@ -1039,8 +1040,19 @@ onMounted(() => {
 .sp-login-or-divider::after {
   content: '';
   flex: 1;
-  height: 1px;
-  background-color: var(--sp-login-divider);
+  height: 0;
+  border: 0;
+  border-top: 1px solid var(--sp-login-divider);
+  background: transparent;
+}
+
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
+  .sp-login-divider,
+  .sp-login-or-divider::before,
+  .sp-login-or-divider::after {
+    transform: scaleY(0.5);
+    transform-origin: top center;
+  }
 }
 
 /* 表单与上置标签（统一 16px 字段块距 / 8px 标签与输入框间距） */

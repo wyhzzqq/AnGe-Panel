@@ -175,6 +175,8 @@ declare namespace Panel {
         floatingToolsPosition?: 'right-top' | 'right-middle' | 'right-bottom'
         leftCatalogShow?: boolean
         rightScrollBarShow?: boolean
+        itemHoverDescriptionShow?: boolean
+        itemRightMenuDescriptionShow?: boolean
 
         // Spacing (px)
         searchToBelowGapPx?: number

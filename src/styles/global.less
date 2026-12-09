@@ -39,7 +39,7 @@
   --sp-control-rest-shadow: none;
   --sp-control-hover-glow: inset 0 0 0 1px rgba(15, 118, 110, 0.56), 0 0 14px rgba(15, 118, 110, 0.24), 0 0 4px rgba(15, 118, 110, 0.16);
   --sp-control-focus-glow: inset 0 0 0 1px rgba(15, 118, 110, 0.56), 0 0 16px rgba(15, 118, 110, 0.32), 0 0 5px rgba(15, 118, 110, 0.20);
-  --sp-tooltip-bg: rgba(255, 255, 255, 0.4);
+  --sp-tooltip-bg: rgba(255, 255, 255, 0.6);
   --sp-tooltip-ink: #111827;
   --sp-tooltip-border: #D5DCE6;
   --sp-icon-surface-bg: rgba(255, 255, 255, 0.4);
@@ -130,7 +130,7 @@
   --sp-control-rest-shadow: none;
   --sp-control-hover-glow: inset 0 0 0 1px rgba(254, 243, 199, 0.45), 0 0 12px rgba(254, 243, 199, 0.18), 0 0 4px rgba(254, 243, 199, 0.12);
   --sp-control-focus-glow: inset 0 0 0 1px rgba(254, 243, 199, 0.45), 0 0 14px rgba(254, 243, 199, 0.24), 0 0 5px rgba(254, 243, 199, 0.16);
-  --sp-tooltip-bg: rgba(30, 37, 48, 0.4);
+  --sp-tooltip-bg: rgba(30, 37, 48, 0.6);
   --sp-tooltip-ink: #F3F6FA;
   --sp-tooltip-border: rgba(255, 255, 255, 0.18);
   --sp-icon-surface-bg: rgba(30, 37, 48, 0.4);
@@ -666,6 +666,43 @@ body {
   background-color: var(--sp-control-bg-hover);
 }
 
+/* 右键菜单内联描述输入态：锁定全页面指针交互，鼠标移动/悬停不触发任何菜单项、子菜单或背景反馈 */
+body.sp-desc-editing {
+  cursor: default !important;
+}
+
+body.sp-desc-editing * {
+  pointer-events: none !important;
+}
+
+body.sp-desc-editing .sp-menu-desc-editor {
+  pointer-events: auto !important;
+  cursor: text !important;
+}
+
+body.sp-desc-editing .sp-menu-desc-action-btn.is-save {
+  pointer-events: auto !important;
+  cursor: pointer !important;
+}
+
+body.sp-desc-editing .sp-menu-desc-action-btn.is-save.is-disabled {
+  pointer-events: auto !important;
+  cursor: not-allowed !important;
+}
+
+body.sp-desc-editing .n-dropdown-menu::before,
+body.sp-desc-editing .n-dropdown-menu:not(:has(.sp-move-submenu:hover)):hover::before {
+  background-color: var(--sp-control-bg-hover);
+}
+
+body.sp-desc-editing .n-dropdown-menu .n-dropdown-option-body--pending::before {
+  background-color: transparent !important;
+}
+
+body.sp-desc-editing .sp-move-submenu {
+  display: none !important;
+}
+
 /* 可滚动的二级子菜单无下级子菜单，直接挂在本体避免滚动时伪元素背景露底 */
 .n-dropdown-menu.sp-move-submenu {
   border: 1px solid var(--sp-control-border);
@@ -680,6 +717,39 @@ body {
 
 .n-dropdown-menu.sp-move-submenu::before {
   display: none;
+}
+
+/* 全站下拉菜单与通用分隔线统一为 1px 锐利细线，下拉菜单两端保留 12px 安全边距不拉通 */
+.n-dropdown-menu .n-dropdown-divider {
+  height: 0 !important;
+  margin: 4px 12px !important;
+  border: 0 !important;
+  border-top: 1px solid var(--n-divider-color, var(--sp-control-border)) !important;
+  background-color: transparent !important;
+}
+
+/* 下拉菜单子菜单右侧箭头统一预留 10px 右安全边距，并与 24px 操作图标按钮垂直居中对齐 */
+.n-dropdown-menu .n-dropdown-option-body__suffix.n-dropdown-option-body__suffix--has-submenu {
+  width: 34px !important;
+  min-width: 34px !important;
+  padding: 0 10px 0 0 !important;
+  justify-content: center !important;
+  box-sizing: border-box !important;
+}
+
+.n-divider .n-divider__line {
+  height: 0 !important;
+  border: 0 !important;
+  border-top: 1px solid var(--n-color, var(--sp-border)) !important;
+  background-color: transparent !important;
+}
+
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx) {
+  .n-dropdown-menu .n-dropdown-divider,
+  .n-divider .n-divider__line {
+    transform: scaleY(0.5);
+    transform-origin: top center;
+  }
 }
 
 .n-base-select-menu {

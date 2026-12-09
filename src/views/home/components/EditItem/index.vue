@@ -438,6 +438,7 @@ async function editApi() {
       urlTitle: persistedUrlTitle,
       lanUrl: cleanedExtraLinks[0]?.url || '',
       extraLinks: cleanedExtraLinks,
+      description: (model.value.description || '').trim().slice(0, 50),
       note: (model.value.note || '').slice(0, MAX_NOTE_LENGTH),
       icon: sanitizedIcon,
     }
@@ -750,7 +751,7 @@ watch(() => props.visible, (newValue) => {
           </div>
 
           <NFormItem path="description" :label="$t('common.description')">
-            <NInput v-model:value="model.description" type="text" show-count clearable :maxlength="100" />
+            <NInput v-model:value="model.description" type="text" show-count clearable :maxlength="50" />
           </NFormItem>
 
           <!-- 更多链接：支持任意多条附带简短说明的链接 -->
