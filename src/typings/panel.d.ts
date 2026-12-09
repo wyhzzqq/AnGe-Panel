@@ -136,6 +136,7 @@ declare namespace Panel {
         globalRadiusEnabled?: boolean
         globalRadiusPx?: number
         controlBgOpacity?: number
+        controlBgHoverOpacity?: number
         iconStyle?: PanelPanelConfigStyleEnum
         iconTextColor?: string
         iconTextInfoHideDescription?: boolean

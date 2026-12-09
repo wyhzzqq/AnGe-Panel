@@ -2,7 +2,12 @@ import { ss } from '@/utils/storage'
 import { PanelPanelConfigStyleEnum, PanelStateNetworkModeEnum } from '@/enums'
 import defaultBackground from '@/assets/defaultBackground.webp'
 import { sanitizeLinkSlotNames } from '@/utils/linkSlots'
-import { DEFAULT_CONTROL_BG_OPACITY, clampControlBgOpacity } from '@/utils/surfaceAppearance'
+import {
+  DEFAULT_CONTROL_BG_HOVER_OPACITY,
+  DEFAULT_CONTROL_BG_OPACITY,
+  clampControlBgOpacity,
+  resolveControlBgHoverOpacity,
+} from '@/utils/surfaceAppearance'
 
 const LOCAL_NAME = 'panelStorage'
 export const DEFAULT_LOGO_TEXT = 'AnGe-Panel'
@@ -91,6 +96,7 @@ export function defaultStatePanelConfig(): Panel.panelConfig {
     globalRadiusEnabled: true,
     globalRadiusPx: 16,
     controlBgOpacity: DEFAULT_CONTROL_BG_OPACITY,
+    controlBgHoverOpacity: DEFAULT_CONTROL_BG_HOVER_OPACITY,
     iconStyle: PanelPanelConfigStyleEnum.icon,
     iconTextColor: '#ffffff',
     iconTextInfoHideDescription: false,
@@ -184,6 +190,7 @@ export function normalizePanelConfig(config?: Partial<Panel.panelConfig> | null)
   merged.backgroundMaskLight = clampWallpaperMask(config?.backgroundMaskLight, DEFAULT_BG_MASK_LIGHT)
   merged.backgroundMaskDark = clampWallpaperMask(config?.backgroundMaskDark, DEFAULT_BG_MASK_DARK)
   merged.controlBgOpacity = clampControlBgOpacity(config?.controlBgOpacity, DEFAULT_CONTROL_BG_OPACITY)
+  merged.controlBgHoverOpacity = resolveControlBgHoverOpacity(config?.controlBgHoverOpacity, merged.controlBgOpacity)
   const prevSpacingVersion = Number(config?.spacingVersion ?? 0)
   const isLegacyV1 = !config || prevSpacingVersion < 2
   const isLegacyV2 = !config || prevSpacingVersion < 3

@@ -12,6 +12,7 @@ export interface LoginAppearance {
   globalRadiusEnabled: boolean
   globalRadiusPx: number
   controlBgOpacity: number
+  controlBgHoverOpacity?: number
 }
 
 export interface LoginConfigResponse {

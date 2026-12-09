@@ -8,6 +8,7 @@ import {
   DEFAULT_CONTROL_BG_OPACITY,
   clampControlBgOpacity,
   computeControlSurfaceCssVars,
+  resolveControlBgHoverOpacity,
 } from '@/utils/surfaceAppearance'
 
 export interface ComputedRadiusTokens {
@@ -488,7 +489,8 @@ export function useTheme() {
     const dark = isDark.value
     const clean = panelState.panelConfig.cleanCanvasMode === true
     const opacity = clampControlBgOpacity(panelState.panelConfig.controlBgOpacity, DEFAULT_CONTROL_BG_OPACITY)
-    return computeControlSurfaceCssVars(opacity, dark, clean, isDarkBackground.value)
+    const hoverOpacity = resolveControlBgHoverOpacity(panelState.panelConfig.controlBgHoverOpacity, opacity)
+    return computeControlSurfaceCssVars(opacity, dark, clean, isDarkBackground.value, hoverOpacity)
   })
 
   watch(

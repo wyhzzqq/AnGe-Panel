@@ -7,6 +7,7 @@ import {
   isLogoutEndpointUrl,
   isSameAccountIdentity,
   migrateActiveIntoPool,
+  removeAccountByIdentityFromPool,
   removeAccountByTokenFromPool,
   removeAccountFromPool,
   resolveCurrentAccount,
@@ -14,6 +15,7 @@ import {
   sanitizeAccountPool,
   shouldClearDiskActiveToken,
   syncUserInPool,
+  updateExistingAccountUserInPool,
   upsertAccountInPool,
 } from './pool.ts'
 
@@ -571,4 +573,99 @@ test('resolvePoolMutationWritePlan 与 shouldClearDiskActiveToken 保障跨标�
   assert.equal(shouldClearDiskActiveToken('tok-1', 'tok-2'), false)
   assert.equal(shouldClearDiskActiveToken(null, 'tok-new'), false)
   assert.equal(shouldClearDiskActiveToken(null, null), false)
+})
+
+test('removeAccountByIdentityFromPool 覆盖删除池中非当前账号、占位无 id 账号与避免误删同名新号', () => {
+  const admin = { key: 'id:1', token: 'tok-admin', userInfo: { id: 1, username: 'admin', name: '管理员', role: 1 }, updatedAt: 1 }
+  const lian = { key: 'id:2', token: 'tok-lian', userInfo: { id: 2, username: 'lian', name: 'lian', role: 2 }, updatedAt: 2 }
+  const legacyNoId = { key: 'u:olduser', token: 'tok-old', userInfo: { username: 'olduser', name: '旧账号' }, updatedAt: 3 }
+
+  // 1. 删除非当前账号 lian（按 id:2 精准命中），保持当前管理员会话不变
+  const delLian = removeAccountByIdentityFromPool({
+    pool: [admin, lian],
+    activeToken: 'tok-admin',
+    activeUserInfo: admin.userInfo,
+    identity: { id: 2, username: 'lian' },
+    multiAccountSwitch: true,
+    publicVisitEnabled: true,
+  })
+  assert.equal(delLian.result.wasActive, false)
+  assert.equal(delLian.result.nextAction, 'stay')
+  assert.equal(delLian.result.removed?.token, 'tok-lian')
+  assert.deepEqual(delLian.accounts.map(a => a.key), ['id:1'])
+  assert.equal(delLian.nextToken, 'tok-admin')
+
+  // 2. 删除旧占位无 id 账号时，兜底按 username 移除
+  const delLegacy = removeAccountByIdentityFromPool({
+    pool: [admin, legacyNoId],
+    activeToken: 'tok-admin',
+    activeUserInfo: admin.userInfo,
+    identity: { id: 9, username: 'olduser' },
+    multiAccountSwitch: true,
+    publicVisitEnabled: false,
+  })
+  assert.equal(delLegacy.result.removed?.token, 'tok-old')
+  assert.deepEqual(delLegacy.accounts.map(a => a.key), ['id:1'])
+
+  // 3. 当池中已存在同名但不同 id 的新账号时，删除旧 id 绝不误删新账号
+  const newLian = { key: 'id:8', token: 'tok-lian-new', userInfo: { id: 8, username: 'lian', name: '新lian' }, updatedAt: 4 }
+  const noWrongDelete = removeAccountByIdentityFromPool({
+    pool: [admin, newLian],
+    activeToken: 'tok-admin',
+    activeUserInfo: admin.userInfo,
+    identity: { id: 2, username: 'lian' },
+    multiAccountSwitch: true,
+    publicVisitEnabled: true,
+  })
+  assert.equal(noWrongDelete.result.removed, null)
+  assert.deepEqual(noWrongDelete.accounts.map(a => a.key), ['id:1', 'id:8'])
+
+  // 4. 删除当前激活账号且池中仍有其他账号时，自动接力切换
+  const delSelf = removeAccountByIdentityFromPool({
+    pool: [admin, lian],
+    activeToken: 'tok-admin',
+    activeUserInfo: admin.userInfo,
+    identity: { id: 1, username: 'admin' },
+    multiAccountSwitch: true,
+    publicVisitEnabled: true,
+  })
+  assert.equal(delSelf.result.wasActive, true)
+  assert.equal(delSelf.result.nextAction, 'switched')
+  assert.equal(delSelf.nextToken, 'tok-lian')
+})
+
+test('updateExistingAccountUserInPool 仅更新池中仍存在的账号资料，绝不复活已移除账号', () => {
+  const admin = { key: 'id:1', token: 'tok-admin', userInfo: { id: 1, username: 'admin', name: '管理员', role: 1 }, updatedAt: 1 }
+  const testAcc = { key: 'u:test', token: 'tok-test', userInfo: { username: 'test', name: 'test', role: 2 }, updatedAt: 2 }
+
+  // 原地刷新 test 的服务端最新资料与 id 键
+  const updated = updateExistingAccountUserInPool({
+    pool: [admin, testAcc],
+    token: 'tok-test',
+    userInfo: { id: 5, username: 'test', name: '测试管理员', role: 1 },
+    now: 99,
+  })
+  assert.equal(updated.changed, true)
+  assert.equal(updated.accounts[1].key, 'id:5')
+  assert.equal(updated.accounts[1].userInfo.name, '测试管理员')
+  assert.equal(updated.accounts[1].userInfo.role, 1)
+
+  // 数据无变化时返回 changed: false
+  const noopSame = updateExistingAccountUserInPool({
+    pool: updated.accounts,
+    token: 'tok-test',
+    userInfo: { id: 5, username: 'test', name: '测试管理员', role: 1 },
+    now: 100,
+  })
+  assert.equal(noopSame.changed, false)
+
+  // 已不在池中的旧 token 绝不插回复活
+  const noRevive = updateExistingAccountUserInPool({
+    pool: [admin],
+    token: 'tok-lian-removed',
+    userInfo: { id: 2, username: 'lian', name: 'lian', role: 2 },
+    now: 101,
+  })
+  assert.equal(noRevive.changed, false)
+  assert.deepEqual(noRevive.accounts.map(a => a.key), ['id:1'])
 })

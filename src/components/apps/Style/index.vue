@@ -11,6 +11,7 @@ import {
   clampControlBgOpacity,
   controlBgRgba,
   opacityToTransparency,
+  resolveControlBgHoverOpacity,
   transparencyToOpacity,
 } from '@/utils/surfaceAppearance'
 import {
@@ -42,20 +43,17 @@ const wallpaperPickerLoading = ref(false)
 const wallpaperList = ref<File.Info[]>([])
 const saving = ref(false)
 
-const controlTransparencyPresets = computed(() => [
-  { label: t('apps.baseSettings.opacityPreset0'), value: 0 },
-  { label: t('apps.baseSettings.opacityPreset30'), value: 30 },
-  { label: t('apps.baseSettings.opacityPreset50'), value: 50 },
-  { label: t('apps.baseSettings.opacityPreset65'), value: 65 },
-  { label: t('apps.baseSettings.opacityPreset100'), value: 100 },
-])
-
 const currentControlOpacity = computed(() =>
   clampControlBgOpacity(panelState.panelConfig.controlBgOpacity, DEFAULT_CONTROL_BG_OPACITY),
 )
 
-// UI 展示为“背景透明度”（越大越透明：0% 实色 -> 100% 全透），底层 controlBgOpacity 保持不透明度语义以兼容历史配置
+const currentControlHoverOpacity = computed(() =>
+  resolveControlBgHoverOpacity(panelState.panelConfig.controlBgHoverOpacity, currentControlOpacity.value),
+)
+
+// UI 展示为“背景透明度”（越大越透明：0% 实色 -> 100% 全透），底层 controlBgOpacity / controlBgHoverOpacity 保持不透明度语义以兼容历史配置
 const currentControlTransparency = computed(() => opacityToTransparency(currentControlOpacity.value))
+const currentControlHoverTransparency = computed(() => opacityToTransparency(currentControlHoverOpacity.value))
 
 const lightControlPreviewBg = computed(() => controlBgRgba(false, currentControlOpacity.value))
 const darkControlPreviewBg = computed(() => controlBgRgba(true, currentControlOpacity.value))
@@ -66,6 +64,14 @@ function handleUpdateControlTransparency(val: number | number[] | null) {
     return
   const clamped = Math.max(0, Math.min(100, Math.round(num)))
   panelState.panelConfig.controlBgOpacity = transparencyToOpacity(clamped)
+}
+
+function handleUpdateControlHoverTransparency(val: number | number[] | null) {
+  const num = Array.isArray(val) ? val[0] : val
+  if (typeof num !== 'number' || !Number.isFinite(num))
+    return
+  const clamped = Math.max(0, Math.min(100, Math.round(num)))
+  panelState.panelConfig.controlBgHoverOpacity = transparencyToOpacity(clamped)
 }
 
 const currentGlobalRadiusPx = computed(() => {
@@ -155,15 +161,6 @@ watch(
 
 const wallpaperCountLabel = computed(() => wallpaperList.value.length)
 
-const radiusPresets = computed(() => [
-  { label: t('apps.baseSettings.radiusPresetSquare'), value: 0 },
-  { label: t('apps.baseSettings.radiusPresetSharp'), value: 8 },
-  { label: t('apps.baseSettings.radiusPresetStandard'), value: 12 },
-  { label: t('apps.baseSettings.radiusPresetSoft'), value: 16 },
-  { label: t('apps.baseSettings.radiusPresetRound'), value: 24 },
-  { label: t('apps.baseSettings.radiusPresetMax'), value: 30 },
-])
-
 const maxWidthUnitOption = [
   { label: 'px', value: 'px' },
   { label: '%', value: '%' },
@@ -212,11 +209,6 @@ const effectiveRadiusLabel = computed(() => {
   const val = Number(panelState.panelConfig.globalRadiusPx ?? 16)
   return `${val}px`
 })
-
-function handleSelectRadiusPreset(px: number) {
-  panelState.panelConfig.globalRadiusEnabled = px > 0
-  panelState.panelConfig.globalRadiusPx = px
-}
 
 type HeroSizeKey = 'topHeaderTitleSizePx' | 'topClockTimeSizePx' | 'topClockDateSizePx'
 type HeroColorKey = 'topHeaderTitleColor' | 'topHeaderSepColor' | 'topClockTimeColor' | 'topClockDateColor'
@@ -570,23 +562,6 @@ onBeforeUnmount(() => {
             :disabled="panelState.panelConfig.globalRadiusEnabled === false"
             @update:value="handleUpdateGlobalRadiusPx"
           />
-
-          <div class="sp-preset-row">
-            <button
-              v-for="preset in radiusPresets"
-              :key="preset.value"
-              type="button"
-              class="sp-preset-btn"
-              :class="{
-                'is-active':
-                  (preset.value === 0 && (panelState.panelConfig.globalRadiusEnabled === false || panelState.panelConfig.globalRadiusPx === 0))
-                  || (preset.value > 0 && panelState.panelConfig.globalRadiusEnabled !== false && panelState.panelConfig.globalRadiusPx === preset.value),
-              }"
-              @click="handleSelectRadiusPreset(preset.value)"
-            >
-              {{ preset.label }}
-            </button>
-          </div>
         </div>
       </div>
 
@@ -619,7 +594,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div class="sp-radius-controls">
+        <div class="sp-radius-controls sp-opacity-controls">
           <SliderStepperRow
             :label="$t('apps.baseSettings.controlBgOpacityLabel')"
             :value="currentControlTransparency"
@@ -630,18 +605,15 @@ onBeforeUnmount(() => {
             @update:value="handleUpdateControlTransparency"
           />
 
-          <div class="sp-preset-row">
-            <button
-              v-for="preset in controlTransparencyPresets"
-              :key="preset.value"
-              type="button"
-              class="sp-preset-btn"
-              :class="{ 'is-active': currentControlTransparency === preset.value }"
-              @click="handleUpdateControlTransparency(preset.value)"
-            >
-              {{ preset.label }}
-            </button>
-          </div>
+          <SliderStepperRow
+            :label="$t('apps.baseSettings.controlBgHoverOpacityLabel')"
+            :value="currentControlHoverTransparency"
+            :min="0"
+            :max="100"
+            :step="1"
+            unit="%"
+            @update:value="handleUpdateControlHoverTransparency"
+          />
         </div>
       </div>
     </section>
@@ -1253,39 +1225,8 @@ onBeforeUnmount(() => {
   opacity: 0.5;
 }
 
-.sp-preset-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.sp-preset-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 30px;
-  border: 1px solid var(--sp-border);
-  background-color: var(--sp-surface);
-  color: var(--sp-ink-secondary);
-  font-size: 12.5px;
-  padding: 0 14px;
-  border-radius: var(--sp-ui-radius-xs);
-  cursor: pointer;
-  transition: border-color var(--sp-dur-fast) var(--sp-ease),
-              background-color var(--sp-dur-fast) var(--sp-ease),
-              color var(--sp-dur-fast) var(--sp-ease);
-}
-
-.sp-preset-btn:hover {
-  border-color: var(--sp-hover-border);
-  color: var(--sp-ink);
-}
-
-.sp-preset-btn.is-active {
-  border-color: var(--sp-accent);
-  background-color: var(--sp-accent-tint);
-  color: var(--sp-accent);
-  font-weight: 600;
+.sp-opacity-controls :deep(.sp-slider-label) {
+  min-width: 116px;
 }
 
 .sp-opacity-swatches {

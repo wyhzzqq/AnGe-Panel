@@ -317,8 +317,8 @@ onUnmounted(() => {
 
 .sp-starter-shell {
   display: flex;
-  height: min(72vh, 600px);
-  height: min(72dvh, 600px);
+  height: min(84vh, 680px);
+  height: min(84dvh, 680px);
   min-height: 460px;
   border-top: 1px solid var(--sp-border);
   overflow: hidden;
@@ -328,8 +328,8 @@ onUnmounted(() => {
 
 .sp-starter-shell.is-compact {
   flex-direction: column;
-  height: min(76vh, 620px);
-  height: min(76dvh, 620px);
+  height: min(84vh, 680px);
+  height: min(84dvh, 680px);
 }
 
 .sp-starter-rail {

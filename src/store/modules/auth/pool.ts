@@ -299,6 +299,49 @@ export function syncUserInPool(params: {
   return params.pool
 }
 
+/** 仅原地更新池中已存在的指定 token 对应账号资料，绝不复活已被移除的账号 */
+export function updateExistingAccountUserInPool(params: {
+  pool: SavedAuthAccount[]
+  token: string
+  userInfo: AuthAccountUserInfo
+  now?: number
+}): { accounts: SavedAuthAccount[]; changed: boolean } {
+  const cleanToken = (params.token || '').trim()
+  if (!cleanToken)
+    return { accounts: params.pool, changed: false }
+  const idx = params.pool.findIndex(acc => acc.token === cleanToken)
+  if (idx < 0)
+    return { accounts: params.pool, changed: false }
+
+  const prev = params.pool[idx]
+  const cleanUser = sanitizeAccountUserInfo(params.userInfo)
+  const nextKey = buildAccountKey(cleanUser, cleanToken) || prev.key
+  const sameData = prev.key === nextKey
+    && prev.userInfo?.id === cleanUser.id
+    && prev.userInfo?.username === cleanUser.username
+    && prev.userInfo?.name === cleanUser.name
+    && prev.userInfo?.role === cleanUser.role
+    && prev.userInfo?.headImage === cleanUser.headImage
+    && prev.userInfo?.status === cleanUser.status
+  if (sameData)
+    return { accounts: params.pool, changed: false }
+
+  const updatedEntry: SavedAuthAccount = {
+    key: nextKey,
+    token: cleanToken,
+    userInfo: cleanUser,
+    updatedAt: params.now ?? Date.now(),
+  }
+  const nextAccounts: SavedAuthAccount[] = []
+  for (let i = 0; i < params.pool.length; i++) {
+    if (i === idx)
+      nextAccounts.push(updatedEntry)
+    else if (params.pool[i].key !== nextKey && !isSameAccountIdentity(params.pool[i].userInfo, cleanUser))
+      nextAccounts.push(params.pool[i])
+  }
+  return { accounts: nextAccounts, changed: true }
+}
+
 export function removeAccountFromPool(params: {
   pool: SavedAuthAccount[]
   activeToken: string | null
@@ -467,6 +510,141 @@ export function removeAccountByTokenFromPool(params: {
 
   if (params.multiAccountSwitch && remaining.length > 0) {
     const nextIdx = idx >= 0 && idx < remaining.length ? idx : 0
+    const nextAccount = remaining[nextIdx]
+    return {
+      accounts: remaining,
+      nextToken: nextAccount.token,
+      nextUserInfo: { ...nextAccount.userInfo },
+      result: {
+        removed,
+        wasActive: true,
+        nextAction: 'switched',
+        nextAccount,
+      },
+    }
+  }
+
+  return {
+    accounts: remaining,
+    nextToken: null,
+    nextUserInfo: null,
+    result: {
+      removed,
+      wasActive: true,
+      nextAction: params.publicVisitEnabled ? 'public' : 'login',
+      nextAccount: null,
+    },
+  }
+}
+
+/** 按服务端账号身份（优先 id，缺失 id 时兜底 username）从本地账号池移除已删除账号 */
+export function removeAccountByIdentityFromPool(params: {
+  pool: SavedAuthAccount[]
+  activeToken: string | null
+  activeUserInfo: AuthAccountUserInfo | null
+  identity: { id?: number; username?: string }
+  multiAccountSwitch: boolean
+  publicVisitEnabled: boolean
+  now?: number
+}): RemoveAccountTransition {
+  const now = params.now ?? Date.now()
+  const targetId = Number(params.identity?.id ?? 0)
+  const hasValidId = Number.isFinite(targetId) && targetId > 0
+  const targetUsername = (params.identity?.username || '').trim().toLowerCase()
+  const cleanActiveToken = (params.activeToken || '').trim() || null
+
+  if (!hasValidId && !targetUsername) {
+    return {
+      accounts: params.pool,
+      nextToken: cleanActiveToken,
+      nextUserInfo: params.activeUserInfo,
+      result: {
+        removed: null,
+        wasActive: false,
+        nextAction: 'stay',
+        nextAccount: null,
+      },
+    }
+  }
+
+  const matchesIdentity = (key: string, userInfo?: AuthAccountUserInfo | null): boolean => {
+    const accId = Number(userInfo?.id ?? 0)
+    const hasAccId = Number.isFinite(accId) && accId > 0
+    if (hasValidId) {
+      if (key === `id:${targetId}` || (hasAccId && accId === targetId))
+        return true
+      // 若池中条目缺失 id（早期/占位记录），再用 username 兜底匹配，避免误删同名新建账号
+      if (!hasAccId && targetUsername) {
+        const accUser = (userInfo?.username || '').trim().toLowerCase()
+        if (key === `u:${targetUsername}` || (accUser !== '' && accUser === targetUsername))
+          return true
+      }
+      return false
+    }
+    const accUser = (userInfo?.username || '').trim().toLowerCase()
+    return key === `u:${targetUsername}` || (accUser !== '' && accUser === targetUsername)
+  }
+
+  const matchedIndices: number[] = []
+  for (let i = 0; i < params.pool.length; i++) {
+    if (matchesIdentity(params.pool[i].key, params.pool[i].userInfo))
+      matchedIndices.push(i)
+  }
+
+  const firstIdx = matchedIndices.length > 0 ? matchedIndices[0] : -1
+  const activeKey = cleanActiveToken ? buildAccountKey(params.activeUserInfo, cleanActiveToken) : ''
+  const matchedActiveEntry = matchedIndices.some(i => Boolean(cleanActiveToken && params.pool[i].token === cleanActiveToken))
+  const wasActive = Boolean(
+    matchedActiveEntry
+    || (cleanActiveToken && matchesIdentity(activeKey, params.activeUserInfo)),
+  )
+
+  if (matchedIndices.length === 0 && !wasActive) {
+    return {
+      accounts: params.pool,
+      nextToken: cleanActiveToken,
+      nextUserInfo: params.activeUserInfo,
+      result: {
+        removed: null,
+        wasActive: false,
+        nextAction: 'stay',
+        nextAccount: null,
+      },
+    }
+  }
+
+  const removedIndexSet = new Set(matchedIndices)
+  const removed: SavedAuthAccount | null = (firstIdx >= 0 ? params.pool[firstIdx] : null) || (
+    wasActive && cleanActiveToken
+      ? {
+        key: activeKey || (hasValidId ? `id:${targetId}` : `u:${targetUsername}`),
+        token: cleanActiveToken,
+        userInfo: sanitizeAccountUserInfo(params.activeUserInfo),
+        updatedAt: now,
+      }
+      : null
+  )
+
+  const remaining = params.pool.filter((acc, i) =>
+    !removedIndexSet.has(i) && !(wasActive && cleanActiveToken && acc.token === cleanActiveToken),
+  )
+
+  if (!wasActive) {
+    return {
+      accounts: remaining,
+      nextToken: cleanActiveToken,
+      nextUserInfo: params.activeUserInfo,
+      result: {
+        removed,
+        wasActive: false,
+        nextAction: 'stay',
+        nextAccount: null,
+      },
+    }
+  }
+
+  if (params.multiAccountSwitch && remaining.length > 0) {
+    const nextIdx = firstIdx >= 0 && firstIdx < remaining.length ? firstIdx : 0
     const nextAccount = remaining[nextIdx]
     return {
       accounts: remaining,

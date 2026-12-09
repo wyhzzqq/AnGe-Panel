@@ -25,22 +25,24 @@ type LoginAppearance struct {
 	BackgroundMaskNumber float64 `json:"backgroundMaskNumber"`
 	BackgroundMaskLight  float64 `json:"backgroundMaskLight"`
 	BackgroundMaskDark   float64 `json:"backgroundMaskDark"`
-	GlobalRadiusEnabled  bool    `json:"globalRadiusEnabled"`
-	GlobalRadiusPx       int     `json:"globalRadiusPx"`
-	ControlBgOpacity     int     `json:"controlBgOpacity"`
+	GlobalRadiusEnabled   bool    `json:"globalRadiusEnabled"`
+	GlobalRadiusPx        int     `json:"globalRadiusPx"`
+	ControlBgOpacity      int     `json:"controlBgOpacity"`
+	ControlBgHoverOpacity int     `json:"controlBgHoverOpacity"`
 }
 
 func defaultLoginAppearance() LoginAppearance {
 	return LoginAppearance{
-		CleanCanvasMode:      false,
-		BackgroundImageSrc:   "",
-		BackgroundBlur:       20,
-		BackgroundMaskNumber: 0.1,
-		BackgroundMaskLight:  0.1,
-		BackgroundMaskDark:   0.6,
-		GlobalRadiusEnabled:  true,
-		GlobalRadiusPx:       16,
-		ControlBgOpacity:     35,
+		CleanCanvasMode:       false,
+		BackgroundImageSrc:    "",
+		BackgroundBlur:        20,
+		BackgroundMaskNumber:  0.1,
+		BackgroundMaskLight:   0.1,
+		BackgroundMaskDark:    0.6,
+		GlobalRadiusEnabled:   true,
+		GlobalRadiusPx:        16,
+		ControlBgOpacity:      40,
+		ControlBgHoverOpacity: 60,
 	}
 }
 
@@ -192,6 +194,18 @@ func loadLoginAppearance() LoginAppearance {
 		opacity = 100
 	}
 	appearance.ControlBgOpacity = opacity
+
+	hoverFallback := opacity + 20
+	if hoverFallback > 100 {
+		hoverFallback = 100
+	}
+	hoverOpacity := int(math.Round(toFloat64(panelMap["controlBgHoverOpacity"], float64(hoverFallback))))
+	if hoverOpacity < 0 {
+		hoverOpacity = 0
+	} else if hoverOpacity > 100 {
+		hoverOpacity = 100
+	}
+	appearance.ControlBgHoverOpacity = hoverOpacity
 
 	return appearance
 }

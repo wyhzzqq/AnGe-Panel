@@ -26,4 +26,4 @@ pnpm pack:zip
 1. 打开 `chrome://extensions/` 或 `edge://extensions/`；
 2. 开启右上角/左侧的 **开发人员模式（Developer mode）**；
 3. 点击 **加载已解压的扩展程序（Load unpacked）**，选择 `browser-extension/dist/`；
-4. 在浏览器中打开并登录你的 AnGe-Panel 页面（如 `http://192.168.1.10:3005`），看到页面右上角提示「已自动连接浏览器扩展」后即可开始使用（快捷键 `Alt+S`）。
+4. 在浏览器中打开并登录你的 AnGe-Panel 页面（如 `http://192.168.1.10:3005`），看到页面上方提示「已自动连接浏览器扩展」后即可开始使用（快捷键 `Alt+S`）。

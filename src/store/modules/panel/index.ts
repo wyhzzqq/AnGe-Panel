@@ -3,7 +3,11 @@ import { DEFAULT_BG_MASK_DARK, DEFAULT_BG_MASK_LIGHT, clampWallpaperMask, defaul
 import type { PanelStateNetworkModeEnum } from '@/enums'
 import { get as getUserConfig, set as setUserConfig } from '@/api/panel/userConfig'
 import type { LoginAppearance } from '@/api'
-import { DEFAULT_CONTROL_BG_OPACITY, clampControlBgOpacity } from '@/utils/surfaceAppearance'
+import {
+  DEFAULT_CONTROL_BG_OPACITY,
+  clampControlBgOpacity,
+  resolveControlBgHoverOpacity,
+} from '@/utils/surfaceAppearance'
 import { message, syncDiscreteTheme } from '@/utils/request/apiMessage'
 import { t } from '@/locales'
 import { AUTH_ACTIVE_SESSION_CHANGED_EVENT } from '@/store/modules/auth/helper'
@@ -161,6 +165,10 @@ const _usePanelState = defineStore('panel', {
         this.panelConfig.globalRadiusPx = Math.max(0, Math.min(30, Math.round(appearance.globalRadiusPx)))
       if (typeof appearance.controlBgOpacity === 'number' && Number.isFinite(appearance.controlBgOpacity))
         this.panelConfig.controlBgOpacity = clampControlBgOpacity(appearance.controlBgOpacity, DEFAULT_CONTROL_BG_OPACITY)
+      if (typeof appearance.controlBgHoverOpacity === 'number' && Number.isFinite(appearance.controlBgHoverOpacity))
+        this.panelConfig.controlBgHoverOpacity = resolveControlBgHoverOpacity(appearance.controlBgHoverOpacity, this.panelConfig.controlBgOpacity)
+      else if (typeof appearance.controlBgOpacity === 'number' && Number.isFinite(appearance.controlBgOpacity))
+        this.panelConfig.controlBgHoverOpacity = resolveControlBgHoverOpacity(undefined, this.panelConfig.controlBgOpacity)
     },
 
     resetPanelConfig() {

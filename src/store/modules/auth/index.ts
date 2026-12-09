@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import type { RemoveAccountResult, RemoveAccountTransition, SavedAuthAccount } from './pool'
 import {
   migrateActiveIntoPool,
+  removeAccountByIdentityFromPool,
   removeAccountByTokenFromPool,
   removeAccountFromPool,
   resolveCurrentAccount,
@@ -9,6 +10,7 @@ import {
   sanitizeAccountUserInfo,
   shouldClearDiskActiveToken,
   syncUserInPool,
+  updateExistingAccountUserInPool,
   upsertAccountInPool,
 } from './pool'
 import {
@@ -327,6 +329,67 @@ const _useAuthStore = defineStore('auth-store', {
         diskActiveToken,
         latestMeta,
       )
+    },
+
+    /** 按服务端账号身份（id / username）移除本地已保存账号（如管理员删除用户后即时同步本地账号池） */
+    removeAccountByIdentity(identity: { id?: number; username?: string }): RemoveAccountResult {
+      const latestPool = getAccountPool()
+      const storedActive = getStorage()
+      const latestMeta = getAuthFeatureMeta()
+      const diskActiveToken = storedActive?.token ? String(storedActive.token).trim() : null
+      const diskActiveUserInfo = storedActive?.userInfo ? { ...storedActive.userInfo } : null
+      const memoryActiveToken = (this.token || '').trim() || null
+
+      const transition = removeAccountByIdentityFromPool({
+        pool: latestPool,
+        activeToken: diskActiveToken,
+        activeUserInfo: diskActiveUserInfo,
+        identity,
+        multiAccountSwitch: latestMeta.multiAccountSwitch,
+        publicVisitEnabled: latestMeta.publicVisitEnabled,
+      })
+
+      return this.applyPoolRemovalTransition(
+        transition,
+        latestPool,
+        memoryActiveToken,
+        diskActiveToken,
+        latestMeta,
+      )
+    },
+
+    /** 静默刷新池内已存在的非当前账号最新服务端资料（绝不触碰当前激活会话 AUTH_TOKEN） */
+    updatePoolAccountUserInfo(token: string, userInfo: User.Info): boolean {
+      const cleanTok = (token || '').trim()
+      if (!cleanTok)
+        return false
+      const latestPool = getAccountPool()
+      const updated = updateExistingAccountUserInPool({
+        pool: latestPool,
+        token: cleanTok,
+        userInfo,
+      })
+      if (!updated.changed)
+        return false
+      this.accounts = updated.accounts
+      setAccountPool(this.accounts)
+      return true
+    },
+
+    /** 清空本地全部已登录账号会话与账号池，并依据公开模式开关决定后续落点 */
+    clearAllAccounts(): { nextAction: 'public' | 'login' } {
+      const latestMeta = getAuthFeatureMeta()
+      this.accounts = []
+      this.token = null
+      this.userInfo = null
+      this.visitMode = VisitMode.VISIT_MODE_PUBLIC
+      this.multiAccountSwitch = latestMeta.multiAccountSwitch
+      this.publicVisitEnabled = latestMeta.publicVisitEnabled
+      setAccountPool([])
+      hRemoveToken()
+      return {
+        nextAction: latestMeta.publicVisitEnabled ? 'public' : 'login',
+      }
     },
 
     removeToken() {

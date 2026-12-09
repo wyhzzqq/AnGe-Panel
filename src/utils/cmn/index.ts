@@ -2,6 +2,7 @@ import { h } from 'vue'
 import type { NotificationReactive } from 'naive-ui'
 import { NButton, createDiscreteApi, darkTheme, lightTheme } from 'naive-ui'
 import { useAuthStore, useNoticeStore, usePanelState, useUserStore } from '@/store'
+import { getAccountPool, getStorage as getAuthStorage } from '@/store/modules/auth/helper'
 import { getAuthInfo } from '@/api/system/user'
 import { logout } from '@/api'
 import { VisitMode } from '@/enums/auth'
@@ -14,8 +15,13 @@ const ALLOWED_FOOTER_TAGS = new Set([
 ])
 
 function createThemedNotification() {
+  if (typeof window !== 'undefined' && window.$notification)
+    return window.$notification
   const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
   return createDiscreteApi(['notification'], {
+    notificationProviderProps: {
+      placement: 'top',
+    },
     configProviderProps: {
       theme: isDark ? darkTheme : lightTheme,
     },
@@ -434,6 +440,128 @@ export async function logoutAccountSession(accountKey: string): Promise<{
   }
 }
 
+export async function logoutAllAccountSessions(): Promise<{
+  reloaded: boolean
+  nextAction: 'public' | 'login'
+}> {
+  const authStore = useAuthStore()
+  const userStore = useUserStore()
+
+  const tokenSet = new Set<string>()
+  const activeToken = (authStore.token || '').trim()
+  if (activeToken)
+    tokenSet.add(activeToken)
+  const storedToken = (getAuthStorage()?.token || '').trim()
+  if (storedToken)
+    tokenSet.add(storedToken)
+  for (const acc of [...authStore.accounts, ...getAccountPool()]) {
+    const tok = (acc?.token || '').trim()
+    if (tok)
+      tokenSet.add(tok)
+  }
+
+  if (tokenSet.size > 0) {
+    await Promise.allSettled(
+      Array.from(tokenSet).map(tok => logout(tok).catch(() => undefined)),
+    )
+  }
+
+  const { nextAction } = authStore.clearAllAccounts()
+  userStore.resetUserInfo()
+  clearCrossAccountLocalCache()
+
+  if (nextAction === 'public') {
+    savePendingSessionToast({ key: 'panelHome.loggedOutAllAccountsToast' })
+    if (router.currentRoute.value.path !== '/')
+      await router.push({ path: '/' })
+    window.location.reload()
+    return {
+      reloaded: true,
+      nextAction: 'public',
+    }
+  }
+
+  await router.push({ path: '/login' })
+  return {
+    reloaded: false,
+    nextAction: 'login',
+  }
+}
+
+let accountPoolSyncInFlight: Promise<void> | null = null
+let lastAccountPoolSyncAt = 0
+const ACCOUNT_POOL_SYNC_COOLDOWN_MS = 5000
+
+/**
+ * 后台向服务端校验本地账号池中所有非当前账号的会话有效性：
+ * - 已删除、停用、改密或被公开模式降级的失效账号自动从本地账号池移除；
+ * - 仍有效的账号静默同步最新昵称/角色/头像；
+ * - 网络异常时保持原状，避免断网误踢。
+ */
+export async function syncSavedAccountPoolSessions(force = false): Promise<void> {
+  const authStore = useAuthStore()
+  const activeToken = (authStore.token || '').trim()
+  if (!activeToken)
+    return
+
+  const candidates = authStore.accounts.filter((acc) => {
+    const tok = (acc?.token || '').trim()
+    return Boolean(tok && tok !== activeToken)
+  })
+  if (candidates.length === 0)
+    return
+
+  if (accountPoolSyncInFlight)
+    return accountPoolSyncInFlight
+
+  const now = Date.now()
+  if (!force && now - lastAccountPoolSyncAt < ACCOUNT_POOL_SYNC_COOLDOWN_MS)
+    return
+
+  lastAccountPoolSyncAt = now
+  accountPoolSyncInFlight = (async () => {
+    interface ProbeResp {
+      user?: User.Info
+      visitMode?: VisitMode
+    }
+    await Promise.allSettled(
+      candidates.map(async (acc) => {
+        const probeToken = (acc.token || '').trim()
+        if (!probeToken || probeToken === (authStore.token || '').trim())
+          return
+        try {
+          const res = await getAuthInfo<ProbeResp>(probeToken)
+          // 飞行期间若该账号已被切为当前激活账号，交由主流程处理，避免误动当前会话
+          if (probeToken === (authStore.token || '').trim())
+            return
+          const isValidLogin = res.code === 0
+            && res.data?.visitMode === VisitMode.VISIT_MODE_LOGIN
+            && Boolean(res.data?.user && (res.data.user.id || res.data.user.username))
+          if (isValidLogin && res.data?.user) {
+            authStore.updatePoolAccountUserInfo(probeToken, res.data.user)
+            return
+          }
+          if (
+            res.code === 1000
+            || res.code === 1001
+            || res.code === 1004
+            || (res.code === 0 && res.data?.visitMode !== VisitMode.VISIT_MODE_LOGIN)
+          ) {
+            authStore.removeAccountByToken(probeToken)
+          }
+        }
+        catch {
+          // 网络错误时不误删正常会话
+        }
+      }),
+    )
+  })().finally(() => {
+    accountPoolSyncInFlight = null
+  })
+
+  return accountPoolSyncInFlight
+}
+
 export async function updateLocalUserInfo() {
   const userStore = useUserStore()
   const authStore = useAuthStore()
@@ -476,6 +604,7 @@ export async function updateLocalUserInfo() {
       const synced = authStore.syncCurrentUserInfo(data.user)
       if (synced)
         userStore.updateUserInfo({ headImage: data.user.headImage, name: data.user.name })
+      void syncSavedAccountPoolSessions()
     }
     else {
       userStore.updateUserInfo({ headImage: data.user.headImage, name: data.user.name })

@@ -7,7 +7,9 @@ import { getMultiAccountSwitch, getPublicVisitUser, getSlogan, setMultiAccountSw
 import { AppPagination, SvgIcon } from '@/components/common'
 import { useAppStore, useAuthStore } from '@/store'
 import { EXTENSION_SLOGAN_MAX_LENGTH, PANEL_SLOGAN_MAX_LENGTH, sanitizeSloganText } from '@/utils/slogan'
-import { isImeComposing } from '@/utils/cmn'
+import { clearCrossAccountLocalCache, isImeComposing, syncSavedAccountPoolSessions } from '@/utils/cmn'
+import { useUserStore } from '@/store'
+import { router } from '@/router'
 import { isApiErrorNotified } from '@/utils/request/apiMessage'
 import { t } from '@/locales'
 import { AdminAuthRole } from '@/enums/admin'
@@ -15,6 +17,7 @@ import { AdminAuthRole } from '@/enums/admin'
 const message = useMessage()
 const appStore = useAppStore()
 const authStore = useAuthStore()
+const userStore = useUserStore()
 const tableIsLoading = ref<boolean>(false)
 const editUserDialogShow = ref<boolean>(false)
 const keyword = ref<string>('')
@@ -208,6 +211,8 @@ async function handleToggleMultiAccountSwitch(nextEnabled: boolean) {
       if (typeof res.data?.totalUserCount === 'number')
         syncTotalUserCount(res.data.totalUserCount)
       authStore.setMultiAccountSwitch(nextEnabled)
+      if (nextEnabled)
+        void syncSavedAccountPoolSessions(true)
       message.success(t('common.success'))
     }
     else {
@@ -446,6 +451,8 @@ function handleDone() {
   editUserDialogShow.value = false
   message.success(t('common.success'))
   getList(null)
+  // 修改其他账号资料/密码会重置其服务端 token，强制巡检一次以同步或清理本地账号池
+  void syncSavedAccountPoolSessions(true)
 }
 
 let userListSeq = 0
@@ -489,6 +496,13 @@ async function getList(page: number | null) {
 }
 
 async function deletes(ids: number[]) {
+  const deletedTargets = ids.map((id) => {
+    const matched = userList.value.find(u => u.id === id)
+    return {
+      id,
+      username: matched?.username,
+    }
+  })
   const res = await usersDeletes(ids)
   if (res.code === 0) {
     if (publicVisitUserId.value && ids.includes(publicVisitUserId.value)) {
@@ -503,6 +517,28 @@ async function deletes(ids: number[]) {
       multiAccountSwitch.value = false
       authStore.setMultiAccountSwitch(false)
     }
+
+    // 同步清理本地多账号池中被删除的账号，防止重新开启多账号切换后残留已删幽灵账号
+    let activeRemovalOutcome: ReturnType<typeof authStore.removeAccountByIdentity> | null = null
+    for (const target of deletedTargets) {
+      const outcome = authStore.removeAccountByIdentity(target)
+      if (outcome.wasActive)
+        activeRemovalOutcome = outcome
+    }
+
+    if (activeRemovalOutcome) {
+      userStore.resetUserInfo()
+      clearCrossAccountLocalCache()
+      if (activeRemovalOutcome.nextAction === 'switched' || activeRemovalOutcome.nextAction === 'public') {
+        window.location.reload()
+        return
+      }
+      if (activeRemovalOutcome.nextAction === 'login') {
+        await router.push({ path: '/login' })
+        return
+      }
+    }
+
     message.success(t('common.deleteSuccess'))
     getList(null)
   }
