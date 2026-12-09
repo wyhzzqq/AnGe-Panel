@@ -3845,9 +3845,10 @@ onUnmounted(() => {
               </button>
 
               <!-- 桌面端：主题 / 网络切换 / 设置 / 全部折叠 -->
-              <div v-if="!isMobile" class="sp-top-tool-group">
+              <div v-if="!isMobile" class="sp-top-tool-group" data-sp-floating-group="topbar-tools">
                 <NDropdown
                   class="sp-topbar-dropdown"
+                  data-sp-floating-group="topbar-tools"
                   trigger="click"
                   placement="bottom-end"
                   :options="themeDropdownOptions"
@@ -3888,6 +3889,7 @@ onUnmounted(() => {
 
                 <NDropdown
                   class="sp-topbar-dropdown"
+                  data-sp-floating-group="topbar-tools"
                   trigger="click"
                   placement="bottom-end"
                   :options="languageDropdownOptions"
@@ -3935,6 +3937,7 @@ onUnmounted(() => {
 
                 <NDropdown
                   class="sp-topbar-dropdown"
+                  data-sp-floating-group="topbar-tools"
                   trigger="click"
                   placement="bottom-end"
                   :disabled="!canSwitchNetwork"
@@ -3986,6 +3989,7 @@ onUnmounted(() => {
                   v-if="showMultiAccountMenu"
                   v-model:show="desktopAccountDropdownShow"
                   class="sp-topbar-dropdown"
+                  data-sp-floating-group="topbar-tools"
                   trigger="click"
                   placement="bottom-end"
                   :options="accountDropdownOptions"
@@ -4144,7 +4148,7 @@ onUnmounted(() => {
                 ref="mobileToolsOverlayRef"
                 class="sp-mobile-tools-overlay"
               >
-                <div class="sp-top-tool-group sp-mobile-tools-expanded-group">
+                <div class="sp-top-tool-group sp-mobile-tools-expanded-group" data-sp-floating-group="mobile-tools">
                   <button
                     type="button"
                     class="sp-tool-btn sp-mobile-tools-close"
@@ -4169,6 +4173,7 @@ onUnmounted(() => {
                   <NDropdown
                     :show="mobileThemeDropdownShow"
                     class="sp-topbar-dropdown"
+                    data-sp-floating-group="mobile-tools"
                     trigger="click"
                     placement="bottom-end"
                     :options="themeDropdownOptions"
@@ -4211,6 +4216,7 @@ onUnmounted(() => {
                   <NDropdown
                     :show="mobileLanguageDropdownShow"
                     class="sp-topbar-dropdown"
+                    data-sp-floating-group="mobile-tools"
                     trigger="click"
                     placement="bottom-end"
                     :options="languageDropdownOptions"
@@ -4260,6 +4266,7 @@ onUnmounted(() => {
                   <NDropdown
                     :show="mobileNetworkDropdownShow"
                     class="sp-topbar-dropdown"
+                    data-sp-floating-group="mobile-tools"
                     trigger="click"
                     placement="bottom-end"
                     :disabled="!canSwitchNetwork"
@@ -4312,6 +4319,7 @@ onUnmounted(() => {
                     v-if="showMultiAccountMenu"
                     :show="mobileAccountDropdownShow"
                     class="sp-topbar-dropdown"
+                    data-sp-floating-group="mobile-tools"
                     trigger="click"
                     placement="bottom-end"
                     :options="accountDropdownOptions"

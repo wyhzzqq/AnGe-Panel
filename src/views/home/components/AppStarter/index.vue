@@ -340,9 +340,13 @@ onUnmounted(() => {
   flex-direction: column;
   justify-content: space-between;
   padding: 16px 12px;
-  background-color: var(--sp-subtle);
+  background-color: rgba(15, 23, 42, 0.045);
   border-right: 1px solid var(--sp-border);
   box-sizing: border-box;
+}
+
+:global(.dark) .sp-starter-rail {
+  background-color: rgba(10, 13, 18, 0.22);
 }
 
 .sp-starter-shell.is-compact .sp-starter-rail {
@@ -519,7 +523,7 @@ onUnmounted(() => {
   height: 100%;
   overflow-y: auto;
   padding: 16px 16px 0;
-  background-color: var(--sp-surface);
+  background-color: transparent;
   box-sizing: border-box;
 }
 

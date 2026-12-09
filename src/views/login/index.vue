@@ -385,8 +385,9 @@ onMounted(() => {
     <!-- 中央登录卡片 -->
     <main class="sp-login-card">
       <!-- 卡片顶部轻量化工具栏：左主题选择，右三语选择 -->
-      <header class="sp-login-card-toolbar">
+      <header class="sp-login-card-toolbar" data-sp-floating-group="login-tools">
         <NDropdown
+          data-sp-floating-group="login-tools"
           trigger="click"
           placement="bottom-start"
           :options="themeDropdownOptions"
@@ -416,6 +417,7 @@ onMounted(() => {
         </NDropdown>
 
         <NDropdown
+          data-sp-floating-group="login-tools"
           trigger="click"
           placement="bottom-end"
           :options="languageDropdownOptions"

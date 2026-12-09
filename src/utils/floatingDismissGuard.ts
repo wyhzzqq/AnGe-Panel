@@ -16,13 +16,23 @@ function isElementLeaving(el: Element): boolean {
   return false
 }
 
+function isElementEntering(el: Element): boolean {
+  let curr: Element | null = el
+  while (curr && curr !== document.body && curr !== document.documentElement) {
+    if (typeof curr.className === 'string' && (curr.className.includes('-enter-active') || curr.className.includes('-enter-from')))
+      return true
+    curr = curr.parentElement
+  }
+  return false
+}
+
 export function isFloatingPanelVisible(el: HTMLElement): boolean {
   if (!el.isConnected || isElementLeaving(el))
     return false
   const style = window.getComputedStyle(el)
   if (style.display === 'none' || style.visibility === 'hidden')
     return false
-  if (Number.parseFloat(style.opacity || '1') <= 0.01)
+  if (!isElementEntering(el) && Number.parseFloat(style.opacity || '1') <= 0.01)
     return false
   const rect = el.getBoundingClientRect()
   return rect.width > 0 && rect.height > 0
@@ -64,10 +74,119 @@ export function installFloatingDismissGuard(): () => void {
   let suppressTailClickUntil = 0
   let suppressTailContextMenuUntil = 0
   let suppressTailDblClickUntil = 0
+  let syncScheduled = false
 
   const isDescEditingActive = () => document.body.classList.contains('sp-desc-editing')
 
+  const syncFloatingOpenState = () => {
+    const panels = getVisibleFloatingPanels()
+    const hasOpen = panels.length > 0
+    document.body.classList.toggle('sp-floating-open', hasOpen)
+
+    let activeGroup = ''
+    for (let i = panels.length - 1; i >= 0; i--) {
+      const g = panels[i].getAttribute('data-sp-floating-group')
+      if (g) {
+        activeGroup = g
+        break
+      }
+    }
+    if (activeGroup)
+      document.body.setAttribute('data-sp-floating-active-group', activeGroup)
+    else
+      document.body.removeAttribute('data-sp-floating-active-group')
+  }
+
+  const scheduleSyncFloatingOpenState = () => {
+    if (syncScheduled)
+      return
+    syncScheduled = true
+    Promise.resolve().then(() => {
+      syncScheduled = false
+      syncFloatingOpenState()
+    })
+  }
+
+  const isFloatingContainerNode = (node: Node | null): boolean => {
+    if (!(node instanceof Element) || node === document.body || node === document.documentElement)
+      return false
+    return (
+      node.matches(FLOATING_PANEL_SELECTOR)
+      || node.matches('.v-binder-follower-container, .v-binder-follower-content, .n-dropdown-menu-wrapper, .sp-search-wrap')
+      || Boolean(node.closest(FLOATING_PANEL_SELECTOR))
+    )
+  }
+
+  const nodeContainsFloatingPanel = (node: Node): boolean => {
+    if (!(node instanceof Element))
+      return false
+    return isFloatingContainerNode(node) || Boolean(node.querySelector(FLOATING_PANEL_SELECTOR))
+  }
+
+  const observer = typeof MutationObserver !== 'undefined'
+    ? new MutationObserver((mutations) => {
+      let relevant = false
+      for (const m of mutations) {
+        if (m.target === document.body && m.type === 'attributes')
+          continue
+        if (m.type === 'attributes') {
+          if (isFloatingContainerNode(m.target)) {
+            relevant = true
+            break
+          }
+        }
+        else if (m.type === 'childList') {
+          if (m.target === document.body || isFloatingContainerNode(m.target)) {
+            relevant = true
+            break
+          }
+          for (let i = 0; i < m.addedNodes.length; i++) {
+            if (nodeContainsFloatingPanel(m.addedNodes[i])) {
+              relevant = true
+              break
+            }
+          }
+          if (relevant)
+            break
+          for (let i = 0; i < m.removedNodes.length; i++) {
+            if (nodeContainsFloatingPanel(m.removedNodes[i])) {
+              relevant = true
+              break
+            }
+          }
+          if (relevant)
+            break
+        }
+      }
+      if (relevant)
+        scheduleSyncFloatingOpenState()
+    })
+    : null
+
+  observer?.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['class', 'style'],
+  })
+  syncFloatingOpenState()
+
   const didAnyArmedPanelClose = () => armedPanels.some(panel => !isFloatingPanelVisible(panel))
+
+  // 同一组件工具栏内的兄弟按钮（如顶栏 主题/语言/多链接/账号/折叠 胶囊或登录页 主题/语言 栏）支持直接点击切换
+  const isSameFloatingGroupSiblingAction = (panels: HTMLElement[], target: EventTarget | null): boolean => {
+    if (!(target instanceof Element))
+      return false
+    const targetGroupEl = target.closest('[data-sp-floating-group]')
+    if (!targetGroupEl)
+      return false
+    const targetGroup = targetGroupEl.getAttribute('data-sp-floating-group')
+    if (!targetGroup)
+      return false
+    if (!target.closest('button:not(:disabled), [role="button"]'))
+      return false
+    return panels.some(panel => panel.getAttribute('data-sp-floating-group') === targetGroup)
+  }
 
   const clearArmed = (keepDblClickGuard = false) => {
     armedPanels = []
@@ -98,6 +217,8 @@ export function installFloatingDismissGuard(): () => void {
     const target = e.target as Node | null
     if (target && panels.some(panel => panel.contains(target)))
       return
+    if (e.button === 0 && isSameFloatingGroupSiblingAction(panels, target))
+      return
 
     armedPanels = panels
     armedButton = e.button
@@ -122,6 +243,7 @@ export function installFloatingDismissGuard(): () => void {
     if (releasedBtn === 2 && !armedContextMenuConsumed)
       suppressTailContextMenuUntil = now + 350
     armedContextMenuConsumed = false
+    scheduleSyncFloatingOpenState()
   }
 
   const handleTouchStartCapture = (e: TouchEvent) => {
@@ -138,6 +260,8 @@ export function installFloatingDismissGuard(): () => void {
 
     const target = e.target as Node | null
     if (target && panels.some(panel => panel.contains(target)))
+      return
+    if (isSameFloatingGroupSiblingAction(panels, target))
       return
 
     armedPanels = panels
@@ -240,6 +364,12 @@ export function installFloatingDismissGuard(): () => void {
 
   const handleWindowBlur = () => {
     clearArmed(false)
+    scheduleSyncFloatingOpenState()
+  }
+
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape')
+      scheduleSyncFloatingOpenState()
   }
 
   window.addEventListener('mousedown', handleMouseDownCapture, true)
@@ -252,10 +382,14 @@ export function installFloatingDismissGuard(): () => void {
   window.addEventListener('auxclick', handleClickCapture, true)
   window.addEventListener('dblclick', handleDblClickCapture, true)
   window.addEventListener('contextmenu', handleContextMenuCapture, true)
+  window.addEventListener('keydown', handleKeyDown, true)
   window.addEventListener('blur', handleWindowBlur)
 
   return () => {
     clearArmed(false)
+    observer?.disconnect()
+    document.body.classList.remove('sp-floating-open')
+    document.body.removeAttribute('data-sp-floating-active-group')
     window.removeEventListener('mousedown', handleMouseDownCapture, true)
     window.removeEventListener('mouseup', handleMouseUpBubble, false)
     window.removeEventListener('touchstart', handleTouchStartCapture, { capture: true })
@@ -266,6 +400,7 @@ export function installFloatingDismissGuard(): () => void {
     window.removeEventListener('auxclick', handleClickCapture, true)
     window.removeEventListener('dblclick', handleDblClickCapture, true)
     window.removeEventListener('contextmenu', handleContextMenuCapture, true)
+    window.removeEventListener('keydown', handleKeyDown, true)
     window.removeEventListener('blur', handleWindowBlur)
   }
 }

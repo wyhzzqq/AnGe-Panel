@@ -42,7 +42,7 @@ func defaultLoginAppearance() LoginAppearance {
 		GlobalRadiusEnabled:   true,
 		GlobalRadiusPx:        16,
 		ControlBgOpacity:      40,
-		ControlBgHoverOpacity: 60,
+		ControlBgHoverOpacity: 70,
 	}
 }
 
@@ -195,7 +195,7 @@ func loadLoginAppearance() LoginAppearance {
 	}
 	appearance.ControlBgOpacity = opacity
 
-	hoverFallback := opacity + 20
+	hoverFallback := opacity + 30
 	if hoverFallback > 100 {
 		hoverFallback = 100
 	}

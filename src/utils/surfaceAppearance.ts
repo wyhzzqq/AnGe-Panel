@@ -1,12 +1,12 @@
 export const CONTROL_BG_LIGHT = '#FFFFFF'
 export const CONTROL_BG_DARK = '#1E2530'
 // 底层字段 controlBgOpacity / controlBgHoverOpacity 存储不透明度（0 = 全透，100 = 实色）
-// 默认背景透明度 60%（不透明度 40%），默认鼠标悬停背景透明度 40%（不透明度 60%）
+// 默认背景透明度 60%（不透明度 40%），默认鼠标悬停背景透明度 30%（不透明度 70%）
 export const DEFAULT_CONTROL_BG_OPACITY = 40
 export const DEFAULT_CONTROL_BG_TRANSPARENCY = 100 - DEFAULT_CONTROL_BG_OPACITY
-export const DEFAULT_CONTROL_BG_HOVER_OPACITY = 60
+export const DEFAULT_CONTROL_BG_HOVER_OPACITY = 70
 export const DEFAULT_CONTROL_BG_HOVER_TRANSPARENCY = 100 - DEFAULT_CONTROL_BG_HOVER_OPACITY
-export const HOVER_OPACITY_BOOST = 20
+export const HOVER_OPACITY_BOOST = 30
 
 // 动态悬停双色系统：沉稳主题深松石绿（#0F5E57，边框采用半透明柔化）与极浅暖黄（#FEF3C7）
 export const HOVER_DEEP_TEAL = '#0F5E57'
